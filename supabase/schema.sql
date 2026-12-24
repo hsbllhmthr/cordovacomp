@@ -129,8 +129,21 @@ grant execute on function public.record_unique_analytics_event(text, text, text,
   to anon, authenticated;
 
 -- ============================================================================
--- 6. ROW LEVEL SECURITY (RLS) POLICIES
+-- 6. TABLE GRANTS & ROW LEVEL SECURITY (RLS) POLICIES
 -- ============================================================================
+grant usage on schema public to anon, authenticated;
+
+grant select on public.cms_categories to anon;
+grant select, insert, update, delete on public.cms_categories to authenticated;
+
+grant select on public.cms_articles to anon;
+grant select, insert, update, delete on public.cms_articles to authenticated;
+
+grant select, insert, update, delete on public.cms_activities to authenticated;
+grant select, delete on public.cms_analytics_events to authenticated;
+
+grant usage, select on all sequences in schema public to authenticated;
+
 alter table public.cms_categories enable row level security;
 alter table public.cms_articles enable row level security;
 alter table public.cms_activities enable row level security;
