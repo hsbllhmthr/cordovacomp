@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { Seo } from '@/components/seo/Seo';
 import { SmoothScroll } from '@/components/layout/SmoothScroll';
 import { Navbar } from '@/components/layout/Navbar';
@@ -13,8 +13,17 @@ import { WhyCordova } from '@/sections/WhyCordova';
 import { NewsRoom } from '@/sections/NewsRoom';
 import { Contact } from '@/sections/Contact';
 import { Footer } from '@/components/layout/Footer';
+import { trackPageView } from '@/lib/cmsStore';
 
 export const HomePage: React.FC = () => {
+  const hasTrackedView = useRef(false);
+
+  useEffect(() => {
+    if (!hasTrackedView.current) {
+      hasTrackedView.current = true;
+      trackPageView();
+    }
+  }, []);
   return (
     <SmoothScroll>
       <div className="w-full min-h-screen bg-black">

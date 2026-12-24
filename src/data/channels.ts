@@ -1,4 +1,6 @@
 import { ShoppingChannel } from '@/types';
+import { companyData } from '@/data/company';
+import { getWhatsAppUrl } from '@/lib/whatsapp';
 
 export const shoppingChannels: ShoppingChannel[] = [
   {
@@ -6,7 +8,7 @@ export const shoppingChannels: ShoppingChannel[] = [
     title: 'Outlet Utama Cordova',
     description: 'Kunjungi toko offline kami di Makassar untuk pengalaman belanja langsung dengan display lengkap dan suasana nyaman.',
     actionText: 'Lihat Lokasi di Google Maps',
-    url: import.meta.env.VITE_MAPS_URL || 'https://maps.google.com/?q=Cordova+Super+Store+Makassar',
+    url: companyData.contact.maps.directionUrl,
     icon: 'Store',
     active: true,
   },
@@ -15,7 +17,10 @@ export const shoppingChannels: ShoppingChannel[] = [
     title: 'Pemesanan WhatsApp',
     description: 'Konsultasi produk dan pesan langsung bersama admin kami. Layanan cepat dan ramah siap membantu Anda.',
     actionText: 'Chat Admin 1 Sekarang',
-    url: 'https://wa.me/6281234567890?text=Halo%20Cordova%20Super%20Store%2C%20saya%20ingin%20bertanya%20mengenai%20produk',
+    url: getWhatsAppUrl(
+      companyData.contact.whatsappAdmin1.number,
+      'Halo Cordova Super Store, saya ingin bertanya mengenai produk'
+    ),
     icon: 'MessageCircle',
     active: true,
   },

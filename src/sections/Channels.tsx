@@ -1,14 +1,20 @@
 import React from 'react';
 import { motion } from 'framer-motion';
 import { ArrowUpRight } from 'lucide-react';
+import { trackCtaClick } from '@/lib/cmsStore';
+import { companyData } from '@/data/company';
+import { getWhatsAppUrl } from '@/lib/whatsapp';
 
 export const Channels: React.FC = () => {
+  const marketplaceUrl = (import.meta.env.VITE_MARKETPLACE_URL || '').trim();
   return (
     <section id="belanja" className="w-full min-h-[460px] h-auto lg:h-[460px] py-14 sm:py-16 lg:py-0 relative overflow-hidden bg-[#10448f] font-['Poppins'] flex flex-col justify-center">
       {/* Background Image Sesuai Desain Figma */}
       <img
-        src="/images/bg-outlet.png"
+        src="/images/bg-outlet.webp"
         alt="Akses Berbelanja Cordova Super Store"
+        loading="lazy"
+        decoding="async"
         className="w-full h-full object-cover object-center absolute inset-0 pointer-events-none"
       />
 
@@ -55,34 +61,53 @@ export const Channels: React.FC = () => {
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
             {/* Tombol 1: Outlet Utama Cordova */}
             <a
-              href="https://maps.google.com/?q=Cordova+Super+Store+Makassar"
+              href={companyData.contact.maps.directionUrl}
               target="_blank"
               rel="noopener noreferrer"
+              onClick={() => trackCtaClick('maps')}
               className="w-full sm:w-64 h-12 rounded-[90px] border border-white hover:bg-white hover:text-[#10448f] hover:border-white flex items-center justify-between px-5 text-white text-base font-normal transition-all active:scale-95 group cursor-pointer"
             >
               <span>Outlet Utama Cordova</span>
               <ArrowUpRight size={16} className="transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform" />
             </a>
 
-            {/* Tombol 2: Marketplace Resmi */}
-            <a
-              href="https://shopee.co.id"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="w-full sm:w-56 h-12 rounded-[90px] border border-white hover:bg-white hover:text-[#10448f] hover:border-white flex items-center justify-between px-5 text-white text-base font-normal transition-all active:scale-95 group cursor-pointer"
-            >
-              <span>Marketplace Resmi</span>
-              <ArrowUpRight size={16} className="transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform" />
-            </a>
+            {/* Tombol 2: Marketplace Resmi (aktif otomatis saat VITE_MARKETPLACE_URL diisi) */}
+            {marketplaceUrl ? (
+              <a
+                href={marketplaceUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => trackCtaClick('socialMarketplace')}
+                className="w-full sm:w-56 h-12 rounded-[90px] border border-white hover:bg-white hover:text-[#10448f] hover:border-white flex items-center justify-between px-5 text-white text-base font-normal transition-all active:scale-95 group cursor-pointer"
+              >
+                <span>Marketplace Resmi</span>
+                <ArrowUpRight size={16} className="transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform" />
+              </a>
+            ) : (
+              <span
+                aria-disabled="true"
+                title="Tautan marketplace resmi akan segera tersedia"
+                className="w-full sm:w-64 h-12 rounded-[90px] border border-white/45 bg-white/5 flex items-center justify-between px-5 text-white/75 text-sm font-normal select-none cursor-not-allowed"
+              >
+                <span>Marketplace Resmi</span>
+                <span className="text-[11px] px-2 py-0.5 rounded-full bg-white/15 text-white/90">
+                  Segera Hadir
+                </span>
+              </span>
+            )}
           </div>
 
           {/* Baris 2: Pemesanan WhatsApp & Media Social */}
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
             {/* Tombol 3: Pemesanan WhatsApp */}
             <a
-              href="https://wa.me/6281234567890?text=Halo%20Cordova%20Super%20Store%2C%20saya%20ingin%20berbelanja"
+              href={getWhatsAppUrl(
+                companyData.contact.whatsappAdmin1.number,
+                'Halo Cordova Super Store, saya ingin berbelanja'
+              )}
               target="_blank"
               rel="noopener noreferrer"
+              onClick={() => trackCtaClick('whatsapp')}
               className="w-full sm:w-64 h-12 rounded-[90px] border border-white hover:bg-white hover:text-[#10448f] hover:border-white flex items-center justify-between px-5 text-white text-base font-normal transition-all active:scale-95 group cursor-pointer"
             >
               <span>Pemesanan WhatsApp</span>
@@ -91,9 +116,10 @@ export const Channels: React.FC = () => {
 
             {/* Tombol 4: Media Social */}
             <a
-              href="https://instagram.com/cordovasuperstore"
+              href={companyData.contact.instagram.url}
               target="_blank"
               rel="noopener noreferrer"
+              onClick={() => trackCtaClick('socialMarketplace')}
               className="w-full sm:w-44 h-12 rounded-[90px] border border-white hover:bg-white hover:text-[#10448f] hover:border-white flex items-center justify-between px-5 text-white text-base font-normal transition-all active:scale-95 group cursor-pointer"
             >
               <span>Media Social</span>

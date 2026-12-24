@@ -1,8 +1,12 @@
 import React from 'react';
 import { motion } from 'framer-motion';
 import { ArrowRight } from 'lucide-react';
+import { useCmsStore } from '@/lib/cmsStore';
 
 export const About: React.FC = () => {
+  const { categories } = useCmsStore();
+  const activeCategories = categories.filter((c) => c.active);
+  const yearsOperating = Math.max(25, new Date().getFullYear() - 1998);
   return (
     <section id="tentang" className="w-full bg-white relative font-['Poppins']">
       {/* Kanvas 1440px Center Aligned dengan Padding Konsisten */}
@@ -48,7 +52,7 @@ export const About: React.FC = () => {
 
             {/* Tombol Baca Lebih Lanjut */}
             <a
-              href="#tentang"
+              href="#komitmen"
               className="w-52 h-12 rounded-[90px] border border-black hover:bg-[#10448f] hover:border-[#10448f] hover:text-white flex items-center justify-center gap-3 text-black text-base font-normal transition-all active:scale-95 cursor-pointer group shrink-0"
             >
               <span>Baca lebih lanjut</span>
@@ -72,7 +76,7 @@ export const About: React.FC = () => {
           >
             <span className="text-blue-900 text-xs sm:text-sm font-normal">Berpengalaman</span>
             <div className="text-black text-3xl sm:text-4xl lg:text-[42px] xl:text-[46px] font-normal leading-tight tracking-tight whitespace-nowrap">
-              25+ Tahun
+              {yearsOperating}+ Tahun
             </div>
             <p className="text-neutral-400 text-xs sm:text-sm font-normal leading-relaxed">
               Sejak 1998 di Kota Makassar
@@ -89,10 +93,10 @@ export const About: React.FC = () => {
           >
             <span className="text-blue-900 text-xs sm:text-sm font-normal">Produk Terlengkap</span>
             <div className="text-black text-3xl sm:text-4xl lg:text-[42px] xl:text-[46px] font-normal leading-tight tracking-tight whitespace-nowrap">
-              8+ Kategori
+              {activeCategories.length}+ Kategori
             </div>
             <p className="text-neutral-400 text-xs sm:text-sm font-normal leading-relaxed">
-              Al-Qur&apos;an, Buku Islami, Kurma, Kebutuhan Ibadah, Fashion Muslim &amp; Muslimah, Perlengkapan Haji &amp; Umrah, Oleh-Oleh Haji dan Umrah, Herbal
+              {activeCategories.map((c) => c.title).join(', ')}
             </p>
           </motion.div>
 

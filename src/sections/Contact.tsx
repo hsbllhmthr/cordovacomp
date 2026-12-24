@@ -1,6 +1,9 @@
 import React, { useState } from 'react';
 import { motion } from 'framer-motion';
 import { Send, CheckCircle2 } from 'lucide-react';
+import { logContactInquiry, trackCtaClick } from '@/lib/cmsStore';
+import { companyData } from '@/data/company';
+import { getWhatsAppUrl } from '@/lib/whatsapp';
 
 export const Contact: React.FC = () => {
   const [formData, setFormData] = useState({
@@ -16,9 +19,11 @@ export const Contact: React.FC = () => {
     e.preventDefault();
     if (!formData.name && !formData.message) return;
 
+    logContactInquiry();
+
     // Opsional kirim via WhatsApp resmi Cordova Admin 1
     const text = `Halo Admin Cordova Super Store,\n\nNama: ${formData.name}\nPerusahaan/Instansi: ${formData.company || '-'}\nNo. Telp: ${formData.phone || '-'}\nEmail: ${formData.email || '-'}\n\nPesan:\n${formData.message}`;
-    const waUrl = `https://wa.me/6285243147030?text=${encodeURIComponent(text)}`;
+    const waUrl = getWhatsAppUrl(companyData.contact.whatsappAdmin1.number, text);
 
     setIsSubmitted(true);
     setTimeout(() => {
@@ -58,12 +63,13 @@ export const Contact: React.FC = () => {
                 Alamat
               </span>
               <a
-                href="https://maps.google.com/?q=Cordova+Super+Store+Makassar"
+                href={companyData.contact.maps.directionUrl}
                 target="_blank"
                 rel="noopener noreferrer"
+                onClick={() => trackCtaClick('maps')}
                 className="text-black text-base font-semibold leading-relaxed hover:text-blue-900 transition-colors"
               >
-                Jl. Abdullah Dg. Sirua No. 431 Makassar
+                {companyData.contact.address}
               </a>
             </div>
 
@@ -74,17 +80,19 @@ export const Contact: React.FC = () => {
               </span>
               <div className="text-black text-base font-semibold leading-relaxed flex flex-col gap-1">
                 <a
-                  href="https://wa.me/6285243147030"
+                  href={`https://wa.me/${companyData.contact.whatsappAdmin1.number}`}
                   target="_blank"
                   rel="noopener noreferrer"
+                  onClick={() => trackCtaClick('whatsapp')}
                   className="hover:text-blue-900 transition-colors"
                 >
                   0852 4314 7030 (Admin 1)
                 </a>
                 <a
-                  href="https://wa.me/6289560190406"
+                  href={`https://wa.me/${companyData.contact.whatsappAdmin2.number}`}
                   target="_blank"
                   rel="noopener noreferrer"
+                  onClick={() => trackCtaClick('whatsapp')}
                   className="hover:text-blue-900 transition-colors"
                 >
                   0895 6019 0406 (Admin 2)
@@ -104,20 +112,22 @@ export const Contact: React.FC = () => {
               </span>
               <div className="text-black text-base font-semibold leading-relaxed flex flex-col sm:flex-row sm:flex-wrap sm:gap-6 lg:gap-8">
                 <a
-                  href="https://instagram.com"
+                  href={companyData.contact.instagram.url}
                   target="_blank"
                   rel="noopener noreferrer"
+                  onClick={() => trackCtaClick('socialMarketplace')}
                   className="hover:text-blue-900 transition-colors"
                 >
-                  @Cordova Super Store (Instagram)
+                  {companyData.contact.instagram.handle} (Instagram)
                 </a>
                 <a
-                  href="https://tiktok.com"
+                  href={companyData.contact.tiktok.url}
                   target="_blank"
                   rel="noopener noreferrer"
+                  onClick={() => trackCtaClick('socialMarketplace')}
                   className="hover:text-blue-900 transition-colors"
                 >
-                  @Cordovasuperstoreind (Tiktok)
+                  {companyData.contact.tiktok.handle} (TikTok)
                 </a>
               </div>
             </div>

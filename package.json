@@ -11,6 +11,7 @@
     "format": "prettier --write \"src/**/*.{ts,tsx,css,md}\""
   },
   "dependencies": {
+    "@supabase/supabase-js": "^2.121.0",
     "clsx": "^2.1.1",
     "framer-motion": "^11.11.17",
     "lenis": "^1.3.27",

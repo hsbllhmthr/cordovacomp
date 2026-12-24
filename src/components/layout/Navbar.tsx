@@ -2,6 +2,9 @@ import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Menu, X } from 'lucide-react';
 import { useScrollSpy } from '@/hooks/useScrollSpy';
+import { trackCtaClick } from '@/lib/cmsStore';
+import { companyData } from '@/data/company';
+import { getWhatsAppUrl } from '@/lib/whatsapp';
 
 const WhatsAppIcon: React.FC<{ size?: number; className?: string }> = ({ size = 15, className = '' }) => (
   <svg
@@ -29,7 +32,7 @@ const WhatsAppIcon: React.FC<{ size?: number; className?: string }> = ({ size = 
 const navItems = [
   { label: 'Beranda', href: '#beranda' },
   { label: 'Tentang Kami', href: '#tentang' },
-  { label: 'Produk', href: '#produk' },
+  { label: 'Produk', href: '#kategori' },
   { label: 'Belanja', href: '#belanja' },
   { label: 'Kerja Sama', href: '#kolaborasi' },
   { label: 'Kontak', href: '#kontak' },
@@ -165,9 +168,13 @@ export const Navbar: React.FC = () => {
           {/* 3. Tombol Chat WhatsApp Desktop */}
           <div className="hidden lg:block">
             <a
-              href="https://wa.me/6285243147030?text=Halo%20Cordova%20Super%20Store%2C%20saya%20ingin%20bertanya%20mengenai%20produk"
+              href={getWhatsAppUrl(
+                companyData.contact.whatsappAdmin1.number,
+                'Halo Cordova Super Store, saya ingin bertanya mengenai produk'
+              )}
               target="_blank"
               rel="noopener noreferrer"
+              onClick={() => trackCtaClick('whatsapp')}
               className={`h-9 px-4 rounded-[50px] border flex items-center justify-center gap-2 text-xs font-semibold whitespace-nowrap transition-all active:scale-95 cursor-pointer focus:outline-none ${
                 isScrolled
                   ? 'border-[#dcae53] bg-[#dcae53] text-white hover:bg-[#c89c42] hover:border-[#c89c42] shadow-sm focus:ring-2 focus:ring-[#dcae53]/50'
@@ -249,10 +256,16 @@ export const Navbar: React.FC = () => {
             {/* Bagian Bawah: Tombol Chat WhatsApp Admin */}
             <div className="pt-4 pb-2 border-t border-white/10">
               <a
-                href="https://wa.me/6285243147030?text=Halo%20Cordova%20Super%20Store%2C%20saya%20ingin%20bertanya%20mengenai%20produk"
+                href={getWhatsAppUrl(
+                  companyData.contact.whatsappAdmin1.number,
+                  'Halo Cordova Super Store, saya ingin bertanya mengenai produk'
+                )}
                 target="_blank"
                 rel="noopener noreferrer"
-                onClick={closeMenu}
+                onClick={() => {
+                  trackCtaClick('whatsapp');
+                  closeMenu();
+                }}
                 className="w-full h-12 rounded-[50px] bg-green-500 hover:bg-green-600 text-white flex items-center justify-center text-sm font-semibold gap-2.5 transition-all shadow-lg active:scale-95 cursor-pointer"
               >
                 <WhatsAppIcon size={18} />

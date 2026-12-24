@@ -1,58 +1,30 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { motion } from 'framer-motion';
-import { Calendar } from 'lucide-react';
-
-interface ArticleItem {
-  id: number;
-  category: string;
-  title: string;
-  date: string;
-  image: string;
-  featured?: boolean;
-}
-
-const articlesData: ArticleItem[] = [
-  {
-    id: 1,
-    featured: true,
-    category: 'PRESS RELEASE',
-    title: 'Pastikan Kebutuhan Ibadah Umat Terpenuhi, Cordova Super Store Perluas Layanan One-Stop Store Makassar',
-    date: '24 Oktober 2026',
-    image: '/images/bg-outlet.png',
-  },
-  {
-    id: 2,
-    category: 'PRESS RELEASE',
-    title: 'Sambut Musim Umrah, Cordova Hadirkan Paket Lengkap Perlengkapan Ibadah Siap Berangkat',
-    date: '22 Oktober 2026',
-    image: '/images/features/feature-3.png',
-  },
-  {
-    id: 3,
-    category: 'PRESS RELEASE',
-    title: "Penyediaan Mushaf Al-Qur'an Bertashih Resmi Kemenag dan Pustaka Islam Bermutu",
-    date: '19 Oktober 2026',
-    image: '/images/features/feature-1.png',
-  },
-  {
-    id: 4,
-    category: 'PRESS RELEASE',
-    title: 'Jaminan Keaslian 100%: Kurma Pilihan, Madu Murni, dan Herbal Thibbun Nabawi',
-    date: '15 Oktober 2026',
-    image: '/images/features/feature-4.png',
-  },
-  {
-    id: 5,
-    category: 'PRESS RELEASE',
-    title: 'Kolaborasi Strategis Cordova Bersama Puluhan Mitra Travel Umrah dan Komunitas',
-    date: '10 Oktober 2026',
-    image: '/images/features/feature-2.png',
-  },
-];
+import { Calendar, ChevronDown, ChevronUp } from 'lucide-react';
+import { useCmsStore } from '@/lib/cmsStore';
 
 export const NewsRoom: React.FC = () => {
-  const featuredArticle = articlesData.find((a) => a.featured) || articlesData[0];
-  const gridArticles = articlesData.filter((a) => !a.featured);
+  const { articles } = useCmsStore();
+  const [extraVisible, setExtraVisible] = useState(0);
+
+  const publishedArticles = articles.filter((a) => a.status === 'published');
+  if (publishedArticles.length === 0) return null;
+
+  const featuredArticle =
+    publishedArticles.find((a) => a.featured) || publishedArticles[0];
+  const otherArticles = publishedArticles.filter(
+    (a) => a.id !== featuredArticle.id
+  );
+  const gridArticles = otherArticles.slice(0, 4);
+  const archiveArticles = otherArticles.slice(4);
+  const visibleArchive = archiveArticles.slice(0, extraVisible);
+  const remainingCount = Math.max(0, archiveArticles.length - extraVisible);
+
+  const openArticleDetail = (articleSlug: string, e?: React.MouseEvent) => {
+    if (e) e.preventDefault();
+    window.history.pushState(null, '', `/berita/${encodeURIComponent(articleSlug)}`);
+    window.dispatchEvent(new Event('popstate'));
+  };
 
   return (
     <section id="berita" className="w-full bg-white relative font-['Poppins']">
@@ -77,7 +49,9 @@ export const NewsRoom: React.FC = () => {
         {/* Layout Grid Artikel Seimbang: 4 Kolom x 2 Baris dengan Gap Mepet & Presisi */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3 lg:gap-3">
           {/* Kartu Utama Kiri (Featured): Span 2 Kolom x 2 Baris */}
-          <motion.article
+          <motion.a
+            href={`/berita/${featuredArticle.slug}`}
+            onClick={(e) => openArticleDetail(featuredArticle.slug, e)}
             initial={{ opacity: 0, y: 25 }}
             whileInView={{ opacity: 1, y: 0 }}
             viewport={{ once: true, margin: '-50px' }}
@@ -88,7 +62,12 @@ export const NewsRoom: React.FC = () => {
             <div className="absolute inset-0 z-0">
               <img
                 src={featuredArticle.image}
-                alt={featuredArticle.title}
+                alt={featuredArticle.imageAlt || featuredArticle.title}
+                loading="lazy"
+                decoding="async"
+                onError={(e) => {
+                  e.currentTarget.src = '/images/bg-outlet.webp';
+                }}
                 className="w-full h-full object-cover transition-transform duration-700 ease-out group-hover:scale-105"
               />
               {/* Overlay Gradien #10448f dari Tengah ke Bawah Sesuai Bagian Features */}
@@ -107,15 +86,17 @@ export const NewsRoom: React.FC = () => {
               </h3>
               <div className="flex items-center gap-1.5 text-white/80 text-xs font-normal">
                 <Calendar className="w-3.5 h-3.5 text-white/70 shrink-0" />
-                <span>{featuredArticle.date}</span>
+                <time dateTime={featuredArticle.publishedAt}>{featuredArticle.date}</time>
               </div>
             </div>
-          </motion.article>
+          </motion.a>
 
           {/* 4 Kartu Kanan: Masing-masing 1 Kolom x 1 Baris (2 Baris Sejajar) */}
           {gridArticles.map((article, index) => (
-            <motion.article
+            <motion.a
               key={article.id}
+              href={`/berita/${article.slug}`}
+              onClick={(e) => openArticleDetail(article.slug, e)}
               initial={{ opacity: 0, y: 25 }}
               whileInView={{ opacity: 1, y: 0 }}
               viewport={{ once: true, margin: '-40px' }}
@@ -126,7 +107,12 @@ export const NewsRoom: React.FC = () => {
               <div className="absolute inset-0 z-0">
                 <img
                   src={article.image}
-                  alt={article.title}
+                  alt={article.imageAlt || article.title}
+                  loading="lazy"
+                  decoding="async"
+                  onError={(e) => {
+                    e.currentTarget.src = '/images/bg-outlet.webp';
+                  }}
                   className="w-full h-full object-cover transition-transform duration-700 ease-out group-hover:scale-105"
                 />
                 {/* Overlay Gradien #10448f dari Tengah ke Bawah Sesuai Bagian Features */}
@@ -145,12 +131,84 @@ export const NewsRoom: React.FC = () => {
                 </h4>
                 <div className="flex items-center gap-1.5 text-white/80 text-xs font-normal">
                   <Calendar className="w-3.5 h-3.5 text-white/70 shrink-0" />
-                  <span>{article.date}</span>
+                  <time dateTime={article.publishedAt}>{article.date}</time>
                 </div>
               </div>
-            </motion.article>
+            </motion.a>
           ))}
         </div>
+
+        {/* Arsip Berita Tambahan (Muncul saat pengunjung klik "Lihat Berita Lainnya") */}
+        {visibleArchive.length > 0 && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3 lg:gap-3 mt-3">
+            {visibleArchive.map((article, index) => (
+              <motion.a
+                key={article.id}
+                href={`/berita/${article.slug}`}
+                onClick={(e) => openArticleDetail(article.slug, e)}
+                initial={{ opacity: 0, y: 20 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.4, delay: (index % 4) * 0.06 }}
+                className="col-span-1 bg-[#10448f] rounded-[10px] relative overflow-hidden flex flex-col justify-end p-5 sm:p-6 group cursor-pointer transition-all duration-300 hover:brightness-105 h-[254px]"
+              >
+                <div className="absolute inset-0 z-0">
+                  <img
+                    src={article.image}
+                    alt={article.imageAlt || article.title}
+                    loading="lazy"
+                    decoding="async"
+                    className="w-full h-full object-cover transition-transform duration-700 ease-out group-hover:scale-105"
+                    onError={(e) => {
+                      e.currentTarget.src = '/images/bg-outlet.webp';
+                    }}
+                  />
+                  <div className="w-full h-full left-0 bottom-0 absolute bg-gradient-to-b from-[#10448f]/0 via-[#10448f]/60 to-[#10448f] pointer-events-none" />
+                  <div className="w-full h-full left-0 top-0 absolute bg-black/20 group-hover:bg-black/10 transition-colors pointer-events-none" />
+                </div>
+
+                <div className="relative z-10">
+                  <span className="text-white text-xs font-normal tracking-wider uppercase block mb-2">
+                    {article.category}
+                  </span>
+                  <h4 className="text-white text-sm sm:text-[15px] font-semibold leading-snug mb-3 line-clamp-3">
+                    {article.title}
+                  </h4>
+                  <div className="flex items-center gap-1.5 text-white/80 text-xs font-normal">
+                    <Calendar className="w-3.5 h-3.5 text-white/70 shrink-0" />
+                    <time dateTime={article.publishedAt}>{article.date}</time>
+                  </div>
+                </div>
+              </motion.a>
+            ))}
+          </div>
+        )}
+
+        {/* Tombol Muat Lebih Banyak / Ringkas saat total artikel > 5 */}
+        {archiveArticles.length > 0 && (
+          <div className="mt-8 flex items-center justify-center gap-3">
+            {remainingCount > 0 && (
+              <button
+                type="button"
+                onClick={() => setExtraVisible((prev) => prev + 4)}
+                className="inline-flex items-center gap-2 h-11 px-6 rounded-[90px] border border-blue-900 text-blue-900 hover:bg-blue-900 hover:text-white text-sm font-medium transition-all cursor-pointer active:scale-95"
+              >
+                <span>Lihat Berita Lainnya ({remainingCount})</span>
+                <ChevronDown size={16} />
+              </button>
+            )}
+
+            {extraVisible > 0 && (
+              <button
+                type="button"
+                onClick={() => setExtraVisible(0)}
+                className="inline-flex items-center gap-1.5 h-11 px-5 rounded-[90px] border border-stone-300 text-neutral-600 hover:bg-neutral-100 text-sm font-medium transition-all cursor-pointer"
+              >
+                <span>Tampilkan Lebih Sedikit</span>
+                <ChevronUp size={16} />
+              </button>
+            )}
+          </div>
+        )}
       </div>
     </section>
   );

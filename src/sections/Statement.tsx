@@ -3,7 +3,7 @@ import { motion } from 'framer-motion';
 
 export const Statement: React.FC = () => {
   return (
-    <section id="tentang" className="w-full min-h-[320px] sm:min-h-[420px] lg:h-[520px] relative bg-[#10448f] font-['Poppins'] overflow-hidden flex flex-col justify-center lg:justify-start">
+    <section id="pengantar" className="w-full min-h-[320px] sm:min-h-[420px] lg:h-[520px] relative bg-[#10448f] font-['Poppins'] overflow-hidden flex flex-col justify-center lg:justify-start">
       {/* Container 1440px Responsif */}
       <motion.div
         initial={{ opacity: 0, y: 30 }}

@@ -1,6 +1,9 @@
 import React from 'react';
 import { motion } from 'framer-motion';
 import { ArrowRight } from 'lucide-react';
+import { trackCtaClick } from '@/lib/cmsStore';
+import { companyData } from '@/data/company';
+import { getWhatsAppUrl } from '@/lib/whatsapp';
 
 export const Hero: React.FC = () => {
   return (
@@ -11,6 +14,8 @@ export const Hero: React.FC = () => {
         loop
         muted
         playsInline
+        preload="metadata"
+        poster="/images/hero-poster.webp"
         className="w-full h-full object-cover left-0 top-0 absolute -z-0 pointer-events-none"
       >
         <source src="/videos/hero-bg.mp4" type="video/mp4" />
@@ -59,9 +64,13 @@ export const Hero: React.FC = () => {
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center lg:justify-start gap-3 sm:gap-4 pt-1 w-full sm:w-auto">
             {/* Tombol Chat WhatsApp Kami */}
             <a
-              href="https://wa.me/6281234567890?text=Halo%20Cordova%20Super%20Store%2C%20saya%20ingin%20bertanya%20mengenai%20produk"
+              href={getWhatsAppUrl(
+                companyData.contact.whatsappAdmin1.number,
+                'Halo Cordova Super Store, saya ingin bertanya mengenai produk'
+              )}
               target="_blank"
               rel="noopener noreferrer"
+              onClick={() => trackCtaClick('whatsapp')}
               className="h-12 px-7 bg-green-500 hover:bg-green-600 rounded-[50px] flex items-center justify-center text-white text-sm font-semibold transition-all shadow-md active:scale-95 cursor-pointer text-center"
             >
               Chat WhatsApp Kami
@@ -69,7 +78,7 @@ export const Hero: React.FC = () => {
 
             {/* Tombol Lihat Kategori Produk dengan Icon Panah Kanan */}
             <a
-              href="#produk"
+              href="#kategori"
               className="h-12 px-6 rounded-[50px] border-2 border-white hover:bg-white/10 flex items-center justify-center text-white text-sm font-semibold transition-all active:scale-95 gap-2 cursor-pointer group text-center"
             >
               <span>Lihat Kategori Produk</span>

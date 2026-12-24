@@ -1,4 +1,6 @@
 import React from 'react';
+import { trackCtaClick } from '@/lib/cmsStore';
+import { companyData } from '@/data/company';
 
 export const Footer: React.FC = () => {
   return (
@@ -111,19 +113,21 @@ export const Footer: React.FC = () => {
               </h3>
               <div className="flex flex-col text-sm max-w-[280px]">
                 <a
-                  href="https://maps.google.com/?q=Cordova+Super+Store+Makassar"
+                  href={companyData.contact.maps.directionUrl}
                   target="_blank"
                   rel="noopener noreferrer"
+                  onClick={() => trackCtaClick('maps')}
                   className="text-neutral-700 hover:text-blue-900 leading-6 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-900 focus-visible:ring-offset-2 rounded"
                 >
-                  Jl. Abdullah Dg. Sirua No. 431 Makassar
+                  {companyData.contact.address}
                 </a>
 
                 <div className="mt-3.5 pt-3.5 border-t border-stone-200 flex flex-col gap-2">
                   <a
-                    href="https://wa.me/6285243147030"
+                    href={`https://wa.me/${companyData.contact.whatsappAdmin1.number}`}
                     target="_blank"
                     rel="noopener noreferrer"
+                    onClick={() => trackCtaClick('whatsapp')}
                     className="group inline-flex items-baseline gap-2 leading-6 text-black hover:text-blue-900 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-900 focus-visible:ring-offset-2 rounded"
                   >
                     <span className="w-16 shrink-0 whitespace-nowrap text-neutral-600 group-hover:text-blue-900 transition-colors">
@@ -140,9 +144,10 @@ export const Footer: React.FC = () => {
                     </span>
                   </a>
                   <a
-                    href="https://wa.me/6289560190406"
+                    href={`https://wa.me/${companyData.contact.whatsappAdmin2.number}`}
                     target="_blank"
                     rel="noopener noreferrer"
+                    onClick={() => trackCtaClick('whatsapp')}
                     className="group inline-flex items-baseline gap-2 leading-6 text-black hover:text-blue-900 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-900 focus-visible:ring-offset-2 rounded"
                   >
                     <span className="w-16 shrink-0 whitespace-nowrap text-neutral-600 group-hover:text-blue-900 transition-colors">

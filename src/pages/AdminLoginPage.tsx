@@ -1,5 +1,8 @@
 import React, { useState } from 'react';
-import { Eye, EyeOff, Check, Lock, AlertCircle, ArrowLeft } from 'lucide-react';
+import { Eye, EyeOff, Lock, AlertCircle, ArrowLeft } from 'lucide-react';
+import { companyData } from '@/data/company';
+import { getWhatsAppUrl } from '@/lib/whatsapp';
+import { signInAdmin } from '@/lib/auth';
 
 interface AdminLoginPageProps {
   onNavigateHome?: () => void;
@@ -15,7 +18,6 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
   const [isLoading, setIsLoading] = useState(false);
-  const [loginSuccess, setLoginSuccess] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   const [showForgotPassword, setShowForgotPassword] = useState(false);
 
@@ -29,7 +31,7 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({
     }
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage('');
 
@@ -39,17 +41,21 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({
     }
 
     setIsLoading(true);
+    const result = await signInAdmin(email, password, rememberMe);
+    setIsLoading(false);
 
-    // Simulasi verifikasi login admin
-    setTimeout(() => {
-      setIsLoading(false);
-      setLoginSuccess(true);
-      if (onLoginSuccess) {
-        setTimeout(() => {
-          onLoginSuccess();
-        }, 500);
-      }
-    }, 600);
+    if (!result.ok) {
+      setErrorMessage(result.error);
+      return;
+    }
+
+    if (onLoginSuccess) {
+      onLoginSuccess();
+    } else {
+      window.history.pushState(null, '', '/#dashboard');
+      window.location.hash = 'dashboard';
+      window.dispatchEvent(new Event('popstate'));
+    }
   };
 
   return (
@@ -89,38 +95,8 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({
             </p>
           </div>
 
-          {/* Alert Sukses Login Demo */}
-          {loginSuccess ? (
-            <div className="w-full p-6 rounded-2xl bg-emerald-50 border border-emerald-200 text-center animate-fade-in">
-              <div className="w-12 h-12 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center mx-auto mb-3">
-                <Check size={24} />
-              </div>
-              <h3 className="text-base font-semibold text-emerald-900 mb-1">
-                Autentikasi Berhasil
-              </h3>
-              <p className="text-xs text-emerald-700 leading-relaxed mb-4">
-                Selamat datang kembali, Admin Cordova. Sesi login Anda telah aktif.
-              </p>
-              <div className="flex flex-col gap-2">
-                <button
-                  onClick={() => setLoginSuccess(false)}
-                  className="w-full py-2.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors cursor-pointer"
-                >
-                  Keluar dari Sesi Demo
-                </button>
-                {onNavigateHome && (
-                  <button
-                    onClick={onNavigateHome}
-                    className="w-full py-2.5 rounded-full border border-emerald-300 text-emerald-800 hover:bg-emerald-100 text-xs font-medium transition-colors cursor-pointer"
-                  >
-                    Buka Beranda Website
-                  </button>
-                )}
-              </div>
-            </div>
-          ) : (
-            /* Formulir Input */
-            <form onSubmit={handleSubmit} className="w-full space-y-4">
+          {/* Formulir Input */}
+          <form onSubmit={handleSubmit} className="w-full space-y-4">
               {/* Pesan Kesalahan jika ada */}
               {errorMessage && (
                 <div className="flex items-center gap-2 p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs">
@@ -211,8 +187,7 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({
                   <span>Kembali ke Beranda</span>
                 </button>
               </div>
-            </form>
-          )}
+          </form>
 
           {/* Modal Lupa Password Sederhana */}
           {showForgotPassword && (
@@ -235,7 +210,10 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({
                     Tutup
                   </button>
                   <a
-                    href="https://wa.me/6285243147030?text=Halo%20Tim%20IT%20Cordova%2C%20saya%20memerlukan%20bantuan%20akses%20akun%20admin."
+                    href={getWhatsAppUrl(
+                      companyData.contact.whatsappAdmin1.number,
+                      'Halo Tim IT Cordova, saya memerlukan bantuan akses akun admin.'
+                    )}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="px-4 py-2 rounded-lg text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white transition-colors"

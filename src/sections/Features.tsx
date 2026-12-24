@@ -1,6 +1,9 @@
 import React from 'react';
 import { motion } from 'framer-motion';
 import { ArrowUpRight } from 'lucide-react';
+import { trackCtaClick } from '@/lib/cmsStore';
+import { companyData } from '@/data/company';
+import { getWhatsAppUrl } from '@/lib/whatsapp';
 
 interface FeatureCardProps {
   tag: string;
@@ -14,30 +17,36 @@ const featuresData: FeatureCardProps[] = [
   {
     tag: 'LENGKAP',
     title: 'Menyediakan 8 kategori kebutuhan islami dalam satu tempat',
-    image: '/images/features/feature-lengkap.jpg',
+    image: '/images/features/feature-lengkap.webp',
     objectPosition: 'object-center',
-    href: '#produk',
+    href: '#kategori',
   },
   {
     tag: 'MUDAH',
     title: 'Belanja leluasa dan pesan secara praktis melalui WhatsApp',
-    image: '/images/features/feature-mudah.jpg',
+    image: '/images/features/feature-mudah.webp',
     objectPosition: 'object-center',
-    href: 'https://wa.me/6281234567890?text=Halo%20Cordova%20Super%20Store%2C%20saya%20ingin%20belanja',
+    href: getWhatsAppUrl(
+      companyData.contact.whatsappAdmin1.number,
+      'Halo Cordova Super Store, saya ingin belanja'
+    ),
   },
   {
     tag: 'DEKAT',
     title: 'Lokasi strategis di kota Makassar dan mudah untuk di jangkau',
-    image: '/images/features/feature-dekat.jpg',
+    image: '/images/features/feature-dekat.webp',
     objectPosition: 'object-center',
-    href: '#lokasi',
+    href: '#kontak',
   },
   {
     tag: 'FLEKSIBEL',
     title: 'Melayani pembelian eceran, paket, hingga pesanan besar',
-    image: '/images/features/feature-fleksibel.jpg',
+    image: '/images/features/feature-fleksibel.webp',
     objectPosition: 'object-center',
-    href: 'https://wa.me/6281234567890?text=Halo%20Cordova%20Super%20Store%2C%20saya%20ingin%20konsultasi%20pesanan%20paket%20atau%20besar',
+    href: getWhatsAppUrl(
+      companyData.contact.whatsappAdmin2.number,
+      'Halo Cordova Super Store, saya ingin konsultasi pesanan paket atau jumlah besar'
+    ),
   },
 ];
 
@@ -52,6 +61,11 @@ export const Features: React.FC = () => {
             href={item.href}
             target={item.href?.startsWith('http') ? '_blank' : '_self'}
             rel={item.href?.startsWith('http') ? 'noopener noreferrer' : undefined}
+            onClick={() => {
+              if (item.href?.includes('wa.me')) {
+                trackCtaClick('whatsapp');
+              }
+            }}
             initial={{ opacity: 0, y: 35 }}
             whileInView={{ opacity: 1, y: 0 }}
             viewport={{ once: true, margin: '-50px' }}
@@ -62,6 +76,8 @@ export const Features: React.FC = () => {
             <img
               src={item.image}
               alt={item.title}
+              loading="lazy"
+              decoding="async"
               className={`w-full h-full object-cover ${item.objectPosition || 'object-center'} absolute inset-0 transform group-hover:scale-105 transition-transform duration-700 ease-out`}
             />
 

@@ -1,5 +1,5 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://cordovasuperstore.com/sitemap.xml
+Sitemap: https://cordovacomp.vercel.app/sitemap.xml
 
