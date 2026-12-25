@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Home,
   FileEdit,
@@ -34,6 +34,12 @@ import {
   Quote,
   Upload,
   RefreshCw,
+  ImagePlus,
+  AlertTriangle,
+  Calendar,
+  Clock,
+  User,
+  Tag,
   type LucideIcon,
 } from 'lucide-react';
 import { analyzeArticleSeo, slugifyTitle } from '@/lib/articleSeo';
@@ -67,9 +73,18 @@ type AdminSection =
   | 'article-editor';
 
 interface AdminDashboardPageProps {
+  adminEmail?: string | null;
   onNavigateHome?: () => void;
   onLogout?: () => void;
   onPreviewArticle?: (articleSlug: string) => void;
+}
+
+interface ConfirmModalState {
+  title: string;
+  description: string;
+  confirmLabel: string;
+  tone: 'danger' | 'warning';
+  onConfirm: () => void;
 }
 
 const HATCH_BG: React.CSSProperties = {
@@ -96,7 +111,7 @@ const BAR_DEFAULT = {
 };
 
 export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
-  onNavigateHome,
+  adminEmail,
   onLogout,
   onPreviewArticle,
 }) => {
@@ -106,6 +121,9 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [activityFilter, setActivityFilter] = useState<'all' | 'category' | 'article'>('all');
   const [chartMode, setChartMode] = useState<'categories' | 'visits'>('categories');
+  const [categorySearch, setCategorySearch] = useState<string>('');
+  const [categoryStatusFilter, setCategoryStatusFilter] = useState<'ALL' | 'active' | 'hidden'>('ALL');
+  const [categoryViewMode, setCategoryViewMode] = useState<'grid' | 'list'>('grid');
   const [articleFilter, setArticleFilter] = useState<string>('SEMUA');
   const [articleStatusFilter, setArticleStatusFilter] = useState<'ALL' | 'published' | 'draft'>('ALL');
   const [articleSearch, setArticleSearch] = useState<string>('');
@@ -115,6 +133,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   const [dragTarget, setDragTarget] = useState<'article' | 'category' | null>(null);
   const [isSyncing, setIsSyncing] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [confirmModal, setConfirmModal] = useState<ConfirmModalState | null>(null);
 
   // Ticker ringan untuk memperbarui waktu relatif aktivitas
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
@@ -152,6 +171,43 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   // MODAL STATES
   // ==========================================
   const [isCategoryModalOpen, setIsCategoryModalOpen] = useState(false);
+
+  useEffect(() => {
+    if (!confirmModal && !isCategoryModalOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (confirmModal) setConfirmModal(null);
+        else if (isCategoryModalOpen) setIsCategoryModalOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [confirmModal, isCategoryModalOpen]);
+
+  const displayAdminEmail =
+    adminEmail?.trim() ||
+    (isSupabaseConfigured ? 'Admin Cordova (Cloud)' : 'admin@cordova.local');
+  const adminInitials =
+    displayAdminEmail
+      .replace(/@.*$/, '')
+      .split(/[._\-\s]+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((part) => part[0]?.toUpperCase() || '')
+      .join('') || 'AC';
+
+  const filteredCategories = categories.filter((cat) => {
+    const matchesStatus =
+      categoryStatusFilter === 'ALL' ||
+      (categoryStatusFilter === 'active' ? cat.active : !cat.active);
+    const q = categorySearch.trim().toLowerCase();
+    const matchesQuery =
+      !q ||
+      cat.title.toLowerCase().includes(q) ||
+      cat.id.toLowerCase().includes(q) ||
+      cat.description.toLowerCase().includes(q);
+    return matchesStatus && matchesQuery;
+  });
   const [editingCategoryId, setEditingCategoryId] = useState<string | null>(null);
   const [categoryForm, setCategoryForm] = useState({
     title: '',
@@ -179,6 +235,34 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     metaDescription: '',
     keywordsText: '',
   });
+  const [articleImgError, setArticleImgError] = useState(false);
+  const [categoryImgError, setCategoryImgError] = useState(false);
+  const [editorTab, setEditorTab] = useState<'write' | 'preview'>('write');
+  const [initialArticleSnapshot, setInitialArticleSnapshot] = useState<string>('');
+  const contentTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const isArticleDirty =
+    activeSection === 'article-editor' &&
+    initialArticleSnapshot !== '' &&
+    JSON.stringify(articleForm) !== initialArticleSnapshot;
+
+  useEffect(() => {
+    setArticleImgError(false);
+  }, [articleForm.image]);
+
+  useEffect(() => {
+    setCategoryImgError(false);
+  }, [categoryForm.image]);
+
+  useEffect(() => {
+    if (!isArticleDirty) return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [isArticleDirty]);
 
   const liveSeoAnalysis = useMemo(
     () =>
@@ -283,19 +367,23 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     setEditingCategoryId(null);
   };
 
-  const handleDeleteCategory = async (cat: CmsCategory) => {
-    if (
-      confirm(
-        `Yakin ingin menghapus kategori "${cat.title}"? Perubahan langsung tampil di website.`
-      )
-    ) {
-      const ok = await deleteCategory(cat.id);
-      showToast(
-        ok
-          ? `Kategori "${cat.title}" dihapus.`
-          : 'Gagal menghapus kategori di server.'
-      );
-    }
+  const handleDeleteCategory = (cat: CmsCategory) => {
+    setConfirmModal({
+      title: 'Hapus Kategori Produk?',
+      description: `Kategori "${cat.title}" akan dihapus secara permanen dan langsung hilang dari tampilan website publik.`,
+      confirmLabel: 'Ya, Hapus Kategori',
+      tone: 'danger',
+      onConfirm: () => {
+        void (async () => {
+          const ok = await deleteCategory(cat.id);
+          showToast(
+            ok
+              ? `Kategori "${cat.title}" dihapus.`
+              : 'Gagal menghapus kategori di server.'
+          );
+        })();
+      },
+    });
   };
 
   const handleToggleCategoryActive = async (cat: CmsCategory) => {
@@ -317,9 +405,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     if (activeSection !== 'article-editor') {
       setEditorReturnSection(activeSection);
     }
-    setEditingArticleId(null);
-    setSlugTouched(false);
-    setArticleForm({
+    const freshForm = {
       title: '',
       slug: '',
       excerpt: '',
@@ -327,14 +413,19 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
       category: 'PRESS RELEASE',
       image: '',
       imageAlt: '',
-      status: 'published',
+      status: 'published' as 'published' | 'draft',
       featured: false,
       author: 'Admin Cordova',
       focusKeyword: '',
       seoTitle: '',
       metaDescription: '',
       keywordsText: 'cordova super store, toko islami makassar',
-    });
+    };
+    setEditingArticleId(null);
+    setSlugTouched(false);
+    setArticleForm(freshForm);
+    setInitialArticleSnapshot(JSON.stringify(freshForm));
+    setEditorTab('write');
     setActiveSection('article-editor');
     setSidebarOpen(false);
   };
@@ -343,9 +434,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     if (activeSection !== 'article-editor') {
       setEditorReturnSection(activeSection);
     }
-    setEditingArticleId(art.id);
-    setSlugTouched(true);
-    setArticleForm({
+    const loadedForm = {
       title: art.title,
       slug: art.slug,
       excerpt: art.excerpt,
@@ -360,27 +449,112 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
       seoTitle: art.seoTitle,
       metaDescription: art.metaDescription,
       keywordsText: (art.keywords || []).join(', '),
-    });
+    };
+    setEditingArticleId(art.id);
+    setSlugTouched(true);
+    setArticleForm(loadedForm);
+    setInitialArticleSnapshot(JSON.stringify(loadedForm));
+    setEditorTab('write');
     setActiveSection('article-editor');
     setSidebarOpen(false);
   };
 
-  const closeArticleEditor = () => {
-    setActiveSection(editorReturnSection);
-    setEditingArticleId(null);
+  const navigateAdminSection = (
+    targetSection: Exclude<AdminSection, 'article-editor'>
+  ) => {
+    if (activeSection === 'article-editor' && isArticleDirty) {
+      setConfirmModal({
+        title: 'Tinggalkan Editor Tanpa Menyimpan?',
+        description:
+          'Perubahan pada artikel yang sedang Anda tulis belum disimpan dan akan hilang jika keluar sekarang.',
+        confirmLabel: 'Ya, Tinggalkan',
+        tone: 'warning',
+        onConfirm: () => {
+          setInitialArticleSnapshot('');
+          setEditingArticleId(null);
+          setEditorTab('write');
+          setActiveSection(targetSection);
+          setSidebarOpen(false);
+        },
+      });
+      return;
+    }
+
+    if (activeSection === 'article-editor') {
+      setInitialArticleSnapshot('');
+      setEditingArticleId(null);
+      setEditorTab('write');
+    }
+    setActiveSection(targetSection);
+    setSidebarOpen(false);
   };
 
-  const insertContentSnippet = (snippet: string) => {
+  const closeArticleEditor = () => {
+    navigateAdminSection(editorReturnSection);
+  };
+
+  const insertContentBlock = (kind: 'subheading' | 'quote') => {
+    const el = contentTextareaRef.current;
+    const current = articleForm.content;
+    const start = el?.selectionStart ?? current.length;
+    const end = el?.selectionEnd ?? start;
+    const before = current.slice(0, start);
+    const selected = current.slice(start, end).trim();
+    const after = current.slice(end);
+
+    let prefix = '';
+    let suffix = '';
+    let innerText = '';
+
+    if (kind === 'subheading') {
+      prefix = '## ';
+      innerText = selected.replace(/^#+\s*/, '') || 'Subjudul Bagian Baru';
+    } else {
+      prefix = '> "';
+      suffix = '"';
+      innerText =
+        selected.replace(/^>\s*/, '').replace(/^"|"$/g, '') ||
+        'Tulis kutipan penting di sini...';
+    }
+
+    const block = `${prefix}${innerText}${suffix}`;
+    const leadBreak =
+      before.length === 0
+        ? ''
+        : before.endsWith('\n\n')
+        ? ''
+        : before.endsWith('\n')
+        ? '\n'
+        : '\n\n';
+    const trailBreak =
+      after.length === 0
+        ? '\n\n'
+        : after.startsWith('\n\n')
+        ? ''
+        : after.startsWith('\n')
+        ? '\n'
+        : '\n\n';
+
+    const nextContent = `${before}${leadBreak}${block}${trailBreak}${after}`;
+    const selectStart = before.length + leadBreak.length + prefix.length;
+    const selectEnd = selectStart + innerText.length;
+
     setArticleForm((prev) => ({
       ...prev,
-      content: prev.content.trim()
-        ? `${prev.content.trimEnd()}\n\n${snippet}`
-        : snippet,
+      content: nextContent,
     }));
+
+    window.requestAnimationFrame(() => {
+      if (contentTextareaRef.current) {
+        contentTextareaRef.current.focus();
+        contentTextareaRef.current.setSelectionRange(selectStart, selectEnd);
+      }
+    });
   };
 
   const saveArticleWithStatus = (overrideStatus?: 'published' | 'draft') => {
     if (!articleForm.title.trim()) {
+      setEditorTab('write');
       showToast('Judul artikel wajib diisi terlebih dahulu.');
       return;
     }
@@ -438,6 +612,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
       );
     }
 
+    setInitialArticleSnapshot('');
+    setEditorTab('write');
     setActiveSection('articles');
     setEditingArticleId(null);
   };
@@ -447,15 +623,23 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     saveArticleWithStatus();
   };
 
-  const handleDeleteArticle = async (art: CmsArticle) => {
-    if (confirm(`Yakin ingin menghapus artikel "${art.title.slice(0, 40)}..."?`)) {
-      const ok = await deleteArticle(art.id);
-      showToast(
-        ok
-          ? 'Artikel dihapus dari News Room.'
-          : 'Gagal menghapus artikel di server.'
-      );
-    }
+  const handleDeleteArticle = (art: CmsArticle) => {
+    setConfirmModal({
+      title: 'Hapus Artikel News Room?',
+      description: `Artikel "${art.title}" akan dihapus secara permanen dari daftar publikasi News Room.`,
+      confirmLabel: 'Ya, Hapus Artikel',
+      tone: 'danger',
+      onConfirm: () => {
+        void (async () => {
+          const ok = await deleteArticle(art.id);
+          showToast(
+            ok
+              ? 'Artikel dihapus dari News Room.'
+              : 'Gagal menghapus artikel di server.'
+          );
+        })();
+      },
+    });
   };
 
   const handleToggleFeatured = (id: number) => {
@@ -464,14 +648,17 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   };
 
   const handleResetData = () => {
-    if (
-      confirm(
-        'Reset seluruh data kategori, artikel, aktivitas, dan statistik interaksi ke kondisi awal?'
-      )
-    ) {
-      resetCmsData();
-      showToast('Data dikembalikan ke kondisi awal.');
-    }
+    setConfirmModal({
+      title: 'Reset Seluruh Data Lokal?',
+      description:
+        'Seluruh kategori, artikel, riwayat aktivitas, dan statistik interaksi di browser ini akan dikembalikan ke data awal bawaan.',
+      confirmLabel: 'Ya, Reset Data',
+      tone: 'warning',
+      onConfirm: () => {
+        resetCmsData();
+        showToast('Data dikembalikan ke kondisi awal.');
+      },
+    });
   };
 
   const handleManualSync = async () => {
@@ -482,20 +669,24 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     showToast('Data trafik & konten berhasil disinkronkan.');
   };
 
-  const handleResetAnalytics = async () => {
-    if (
-      !confirm(
-        'Reset seluruh statistik kunjungan, klik CTA, dan klik kategori menjadi 0?'
-      )
-    ) {
-      return;
-    }
-    const ok = await resetAnalyticsData();
-    showToast(
-      ok
-        ? 'Data analitik berhasil direset ke 0.'
-        : 'Gagal mereset analitik di server. Pastikan Anda login sebagai admin.'
-    );
+  const handleResetAnalytics = () => {
+    setConfirmModal({
+      title: 'Reset Statistik Analitik?',
+      description:
+        'Seluruh statistik kunjungan, klik CTA, dan klik kategori akan direset menjadi 0.',
+      confirmLabel: 'Ya, Reset Analitik',
+      tone: 'warning',
+      onConfirm: () => {
+        void (async () => {
+          const ok = await resetAnalyticsData();
+          showToast(
+            ok
+              ? 'Data analitik berhasil direset ke 0.'
+              : 'Gagal mereset analitik di server. Pastikan Anda login sebagai admin.'
+          );
+        })();
+      },
+    });
   };
 
   // ==========================================
@@ -752,7 +943,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           </button>
 
           <button
-            onClick={() => setActiveSection('summary')}
+            onClick={() => navigateAdminSection('summary')}
             title="Cordova Super Store"
             className="w-7 h-7 rounded-lg bg-[#14355A] flex items-center justify-center p-1 shrink-0 cursor-pointer hover:bg-[#1F66B5] transition"
           >
@@ -770,7 +961,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               <>
                 <button
                   type="button"
-                  onClick={() => setActiveSection('articles')}
+                  onClick={() => navigateAdminSection('articles')}
                   className="text-neutral-400 hover:text-neutral-700 font-medium cursor-pointer"
                 >
                   News Room
@@ -784,87 +975,19 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           </div>
         </div>
 
-        {/* Right: Contextual Primary Action + Logout */}
-        <div className="flex items-center gap-2 shrink-0">
-          {activeSection === 'article-editor' ? (
-            <>
-              <button
-                type="button"
-                onClick={closeArticleEditor}
-                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-neutral-200/90 bg-white hover:bg-neutral-50 text-neutral-700 text-xs font-medium transition-colors cursor-pointer"
-              >
-                <ArrowLeft size={13} />
-                <span className="hidden xs:inline">Kembali</span>
-              </button>
-              {articleForm.status === 'draft' ? (
-                <>
-                  <button
-                    type="submit"
-                    form="article-editor-form"
-                    className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-neutral-200/90 bg-white hover:bg-neutral-50 text-neutral-700 text-xs font-semibold transition-colors cursor-pointer"
-                  >
-                    <Save size={13} />
-                    <span>Simpan Draft</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => saveArticleWithStatus('published')}
-                    className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg bg-neutral-900 hover:bg-black text-white text-xs font-semibold transition-all shadow-xs cursor-pointer active:scale-95"
-                  >
-                    <span>Publikasikan</span>
-                  </button>
-                </>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => saveArticleWithStatus('draft')}
-                    className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-neutral-200/90 bg-white hover:bg-neutral-50 text-neutral-700 text-xs font-semibold transition-colors cursor-pointer"
-                  >
-                    <span>Simpan Draft</span>
-                  </button>
-                  <button
-                    type="submit"
-                    form="article-editor-form"
-                    className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg bg-neutral-900 hover:bg-black text-white text-xs font-semibold transition-all shadow-xs cursor-pointer active:scale-95"
-                  >
-                    <Save size={13} />
-                    <span>
-                      {editingArticleId !== null ? 'Simpan Perubahan' : 'Publikasikan'}
-                    </span>
-                  </button>
-                </>
-              )}
-            </>
-          ) : (
-            <>
-              {(activeSection === 'summary' || activeSection === 'categories') && (
-                <button
-                  onClick={openCreateCategory}
-                  className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-xs font-semibold transition-all cursor-pointer active:scale-95 ${
-                    activeSection === 'categories'
-                      ? 'bg-neutral-900 hover:bg-black text-white shadow-xs'
-                      : 'border border-neutral-200/90 bg-white hover:bg-neutral-50 text-neutral-700'
-                  }`}
-                >
-                  <Plus size={14} />
-                  <span className="hidden xs:inline">Kategori</span>
-                </button>
-              )}
-
-              {(activeSection === 'summary' ||
-                activeSection === 'articles' ||
-                activeSection === 'featured') && (
-                <button
-                  onClick={openCreateArticle}
-                  className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-neutral-900 hover:bg-black text-white text-xs font-semibold transition-all shadow-xs cursor-pointer active:scale-95"
-                >
-                  <Plus size={14} />
-                  <span className="hidden xs:inline">Tulis Artikel</span>
-                </button>
-              )}
-            </>
-          )}
+        {/* Right: Admin Email Profile + Logout */}
+        <div className="flex items-center gap-2.5 shrink-0">
+          <div
+            title={displayAdminEmail}
+            className="inline-flex items-center gap-2 h-8 pl-1.5 pr-3 rounded-full border border-neutral-200/80 bg-neutral-50/70"
+          >
+            <span className="w-5 h-5 rounded-full bg-[#14355A] text-white text-[9px] font-bold flex items-center justify-center shrink-0">
+              {adminInitials}
+            </span>
+            <span className="text-xs font-medium text-neutral-700 max-w-[140px] sm:max-w-[220px] truncate">
+              {displayAdminEmail}
+            </span>
+          </div>
 
           <button
             onClick={onLogout}
@@ -905,10 +1028,11 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               return (
                 <button
                   key={item.id}
-                  onClick={() => {
-                    setActiveSection(item.id);
-                    setSidebarOpen(false);
-                  }}
+                  onClick={() =>
+                    navigateAdminSection(
+                      item.id as Exclude<AdminSection, 'article-editor'>
+                    )
+                  }
                   className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs transition-colors cursor-pointer ${
                     isActive
                       ? 'bg-[#F3F4F6] text-neutral-900 font-semibold'
@@ -937,18 +1061,9 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           </nav>
 
           <div className="pt-3 mt-4 border-t border-neutral-100 space-y-1">
-            <button
-              onClick={onNavigateHome}
-              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-medium text-neutral-600 hover:bg-neutral-100/70 hover:text-neutral-900 transition-colors cursor-pointer"
-            >
-              <Eye size={14} className="text-neutral-400" />
-              <span>Lihat Website</span>
-            </button>
             {isSupabaseConfigured ? (
               <button
-                onClick={() => {
-                  void handleResetAnalytics();
-                }}
+                onClick={handleResetAnalytics}
                 className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-medium text-neutral-400 hover:bg-neutral-100/70 hover:text-neutral-700 transition-colors cursor-pointer"
               >
                 <RotateCcw size={13} />
@@ -1435,95 +1550,325 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                 VIEW 2: KATEGORI PRODUK (CREATE, EDIT, TOGGLE, DELETE)
                 ==================================================== */}
             {activeSection === 'categories' && (
-              <section className="space-y-4">
-                <div>
-                  <h2 className="text-sm font-bold text-neutral-900">
-                    Daftar Kategori Produk ({categories.length})
-                  </h2>
-                  <p className="text-xs text-neutral-400">
-                    Perubahan di sini langsung tersinkronisasi secara realtime ke section Kategori &amp; Tentang di website publik.
-                  </p>
-                </div>
+              <section className="space-y-5">
+                {/* Header & Controls Bar */}
+                <div className="flex flex-wrap items-end justify-between gap-3">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <h2 className="text-sm font-bold text-neutral-900">
+                        Daftar Kategori Produk
+                      </h2>
+                      <span className="px-2 py-0.5 rounded-full bg-neutral-100 text-neutral-600 text-[11px] font-semibold tabular-nums">
+                        {filteredCategories.length}
+                      </span>
+                    </div>
+                    <p className="text-xs text-neutral-400 mt-0.5">
+                      Perubahan di sini langsung tersinkronisasi secara realtime ke section Kategori &amp; Tentang di website publik.
+                    </p>
+                  </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {categories.map((cat) => {
-                    const clickCount = analytics.categoryClicks[cat.id] || 0;
-                    return (
-                      <div
-                        key={cat.id}
-                        className={`rounded-2xl border bg-white overflow-hidden transition-all flex flex-col justify-between group ${
-                          cat.active
-                            ? 'border-neutral-200/80 hover:border-neutral-300'
-                            : 'border-neutral-200/60 opacity-65'
+                  <div className="flex flex-wrap items-center gap-2">
+                    {/* Pencarian Kategori */}
+                    <div className="relative">
+                      <Search
+                        size={13}
+                        className="absolute left-2.5 top-1/2 -translate-y-1/2 text-neutral-400 pointer-events-none"
+                      />
+                      <input
+                        type="text"
+                        value={categorySearch}
+                        onChange={(e) => setCategorySearch(e.target.value)}
+                        placeholder="Cari kategori..."
+                        className="h-8 w-44 sm:w-52 pl-8 pr-7 rounded-lg border border-neutral-200/90 bg-white text-xs text-neutral-800 placeholder:text-neutral-400 focus:outline-none focus:border-[#1F66B5] transition-colors"
+                      />
+                      {categorySearch && (
+                        <button
+                          type="button"
+                          onClick={() => setCategorySearch('')}
+                          aria-label="Hapus pencarian kategori"
+                          className="absolute right-2 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-700 cursor-pointer"
+                        >
+                          <X size={12} />
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Filter Status Kategori */}
+                    <div className="relative inline-flex items-center">
+                      <select
+                        aria-label="Filter status kategori"
+                        value={categoryStatusFilter}
+                        onChange={(e) =>
+                          setCategoryStatusFilter(
+                            e.target.value as 'ALL' | 'active' | 'hidden'
+                          )
+                        }
+                        className="appearance-none h-8 pl-3 pr-8 rounded-lg border border-neutral-200/90 bg-white hover:bg-neutral-50 text-xs font-medium text-neutral-700 focus:outline-none focus:border-[#1F66B5] transition-colors cursor-pointer"
+                      >
+                        <option value="ALL">Semua Status</option>
+                        <option value="active">Aktif</option>
+                        <option value="hidden">Tersembunyi</option>
+                      </select>
+                      <ChevronDown
+                        size={13}
+                        className="absolute right-2.5 text-neutral-400 pointer-events-none"
+                      />
+                    </div>
+
+                    {/* Toggle Tampilan Grid / Tabel */}
+                    <div className="inline-flex items-center rounded-lg border border-neutral-200/90 bg-white p-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setCategoryViewMode('grid')}
+                        title="Tampilan Grid"
+                        className={`w-7 h-7 rounded-md flex items-center justify-center transition-colors cursor-pointer ${
+                          categoryViewMode === 'grid'
+                            ? 'bg-neutral-900 text-white'
+                            : 'text-neutral-400 hover:text-neutral-800'
                         }`}
                       >
-                        <div>
-                          <div className="relative h-32 bg-neutral-100 overflow-hidden">
-                            <img
-                              src={cat.image}
-                              alt={cat.title}
-                              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                              onError={(e) => {
-                                e.currentTarget.src = '/images/alquran.webp';
-                              }}
-                            />
-                            <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-full bg-white/90 text-neutral-700 text-[10px] font-semibold border border-neutral-200/60">
-                              #{cat.id}
-                            </span>
-                            {!cat.active && (
-                              <span className="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-full bg-neutral-900/80 text-white text-[10px] font-semibold">
-                                Tersembunyi
-                              </span>
-                            )}
-                          </div>
-                          <div className="p-3.5">
-                            <h3 className="text-xs font-bold text-neutral-900 mb-1">
-                              {cat.title}
-                            </h3>
-                            <p className="text-[11px] text-neutral-500 line-clamp-2 leading-relaxed">
-                              {cat.description}
-                            </p>
-                          </div>
-                        </div>
+                        <LayoutGrid size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCategoryViewMode('list')}
+                        title="Tampilan Tabel"
+                        className={`w-7 h-7 rounded-md flex items-center justify-center transition-colors cursor-pointer ${
+                          categoryViewMode === 'list'
+                            ? 'bg-neutral-900 text-white'
+                            : 'text-neutral-400 hover:text-neutral-800'
+                        }`}
+                      >
+                        <List size={14} />
+                      </button>
+                    </div>
 
-                        <div className="px-3.5 py-2.5 border-t border-neutral-100 bg-neutral-50/50 flex items-center justify-between">
-                          <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-neutral-600 tabular-nums">
-                            <span
-                              className={`w-1.5 h-1.5 rounded-full ${
-                                cat.active ? 'bg-emerald-500' : 'bg-neutral-400'
-                              }`}
-                            />
-                            <span>{clickCount} klik pengunjung</span>
-                          </span>
-
-                          <div className="flex items-center gap-1">
-                            <button
-                              onClick={() => handleToggleCategoryActive(cat)}
-                              className="p-1.5 rounded-lg text-neutral-400 hover:text-neutral-900 hover:bg-neutral-100 transition-colors cursor-pointer"
-                              title={cat.active ? 'Sembunyikan di web' : 'Tampilkan di web'}
-                            >
-                              {cat.active ? <Eye size={13} /> : <EyeOff size={13} />}
-                            </button>
-                            <button
-                              onClick={() => openEditCategory(cat)}
-                              className="p-1.5 rounded-lg text-neutral-400 hover:text-blue-600 hover:bg-blue-50 transition-colors cursor-pointer"
-                              title="Edit kategori"
-                            >
-                              <Pencil size={13} />
-                            </button>
-                            <button
-                              onClick={() => handleDeleteCategory(cat)}
-                              className="p-1.5 rounded-lg text-neutral-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
-                              title="Hapus kategori"
-                            >
-                              <Trash2 size={13} />
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
+                    <button
+                      type="button"
+                      onClick={openCreateCategory}
+                      className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-neutral-900 hover:bg-black text-white text-xs font-semibold transition-all shadow-xs cursor-pointer active:scale-95"
+                    >
+                      <Plus size={14} />
+                      <span>Tambah Kategori</span>
+                    </button>
+                  </div>
                 </div>
+
+                {/* Empty State */}
+                {filteredCategories.length === 0 ? (
+                  <div className="rounded-2xl border border-dashed border-neutral-200 bg-neutral-50/40 py-14 px-6 text-center">
+                    <div className="w-10 h-10 rounded-xl bg-white border border-neutral-200/80 text-neutral-400 flex items-center justify-center mx-auto mb-3">
+                      <Layers size={18} />
+                    </div>
+                    <p className="text-xs font-semibold text-neutral-700 mb-1">
+                      {categorySearch.trim()
+                        ? `Tidak ditemukan kategori untuk "${categorySearch}"`
+                        : 'Belum ada kategori di status ini'}
+                    </p>
+                    <p className="text-[11px] text-neutral-400 mb-4">
+                      Tambahkan kategori baru atau ubah kata kunci dan filter status.
+                    </p>
+                    <button
+                      onClick={openCreateCategory}
+                      className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg bg-neutral-900 hover:bg-black text-white text-xs font-semibold cursor-pointer"
+                    >
+                      <Plus size={14} />
+                      <span>Tambah Kategori</span>
+                    </button>
+                  </div>
+                ) : categoryViewMode === 'grid' ? (
+                  /* TAMPILAN GRID KATEGORI (THUMBNAIL BERSIH TANPA LABEL OVERLAY) */
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                    {filteredCategories.map((cat) => {
+                      const clickCount = analytics.categoryClicks[cat.id] || 0;
+                      return (
+                        <div
+                          key={cat.id}
+                          className={`rounded-2xl border bg-white overflow-hidden transition-all flex flex-col justify-between group ${
+                            cat.active
+                              ? 'border-neutral-200/80 hover:border-neutral-300'
+                              : 'border-neutral-200/60 opacity-75'
+                          }`}
+                        >
+                          <div>
+                            <div className="relative h-32 bg-neutral-100 overflow-hidden border-b border-neutral-100">
+                              <img
+                                src={cat.image}
+                                alt={cat.title}
+                                loading="lazy"
+                                className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-500"
+                                onError={(e) => {
+                                  e.currentTarget.src = '/images/alquran.webp';
+                                }}
+                              />
+                            </div>
+                            <div className="p-3.5">
+                              <div className="flex flex-wrap items-center justify-between gap-1.5 mb-2">
+                                {cat.active ? (
+                                  <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 text-[10px] font-semibold">
+                                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                                    <span>Aktif</span>
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-neutral-100 text-neutral-600 text-[10px] font-semibold">
+                                    <span className="w-1.5 h-1.5 rounded-full bg-neutral-400" />
+                                    <span>Tersembunyi</span>
+                                  </span>
+                                )}
+                                <span className="text-[10px] font-mono text-neutral-400">
+                                  #{cat.id}
+                                </span>
+                              </div>
+                              <h3 className="text-xs font-bold text-neutral-900 mb-1">
+                                {cat.title}
+                              </h3>
+                              <p className="text-[11px] text-neutral-500 line-clamp-2 leading-relaxed">
+                                {cat.description}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="px-3.5 py-2.5 border-t border-neutral-100 bg-neutral-50/40 flex items-center justify-between">
+                            <span className="text-[11px] font-medium text-neutral-500 tabular-nums">
+                              {clickCount} klik pengunjung
+                            </span>
+
+                            <div className="flex items-center gap-1">
+                              <button
+                                onClick={() => handleToggleCategoryActive(cat)}
+                                className="p-1.5 rounded-lg text-neutral-400 hover:text-neutral-900 hover:bg-neutral-100 transition-colors cursor-pointer"
+                                title={cat.active ? 'Sembunyikan di web' : 'Tampilkan di web'}
+                              >
+                                {cat.active ? <Eye size={13} /> : <EyeOff size={13} />}
+                              </button>
+                              <button
+                                onClick={() => openEditCategory(cat)}
+                                className="p-1.5 rounded-lg text-neutral-400 hover:text-[#1F66B5] hover:bg-[#EEF6FD] transition-colors cursor-pointer"
+                                title="Edit kategori"
+                              >
+                                <Pencil size={13} />
+                              </button>
+                              <button
+                                onClick={() => handleDeleteCategory(cat)}
+                                className="p-1.5 rounded-lg text-neutral-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                                title="Hapus kategori"
+                              >
+                                <Trash2 size={13} />
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  /* TAMPILAN TABEL KATEGORI */
+                  <div className="rounded-2xl border border-neutral-200/80 bg-white overflow-hidden">
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse min-w-[720px]">
+                        <thead>
+                          <tr className="border-b border-neutral-200/80 bg-neutral-50/80 text-[11px] font-semibold text-neutral-500 uppercase tracking-wider">
+                            <th className="py-3 pl-4 pr-3 w-10 text-center">No</th>
+                            <th className="py-3 px-3">Kategori</th>
+                            <th className="py-3 px-3">Deskripsi</th>
+                            <th className="py-3 px-3 whitespace-nowrap">Status</th>
+                            <th className="py-3 px-3 whitespace-nowrap">Interaksi</th>
+                            <th className="py-3 pl-3 pr-4 text-right whitespace-nowrap">Aksi</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-neutral-100 text-xs">
+                          {filteredCategories.map((cat, idx) => {
+                            const clickCount = analytics.categoryClicks[cat.id] || 0;
+                            return (
+                              <tr
+                                key={cat.id}
+                                className="hover:bg-neutral-50/70 transition-colors"
+                              >
+                                <td className="py-3 pl-4 pr-3 text-center text-[11px] text-neutral-400 tabular-nums font-medium">
+                                  {idx + 1}
+                                </td>
+                                <td className="py-3 px-3 whitespace-nowrap">
+                                  <div className="flex items-center gap-3">
+                                    <img
+                                      src={cat.image}
+                                      alt={cat.title}
+                                      loading="lazy"
+                                      className="w-10 h-10 rounded-lg object-cover border border-neutral-200/80 shrink-0 bg-neutral-100"
+                                      onError={(e) => {
+                                        e.currentTarget.src = '/images/alquran.webp';
+                                      }}
+                                    />
+                                    <div className="min-w-0">
+                                      <button
+                                        type="button"
+                                        onClick={() => openEditCategory(cat)}
+                                        className="block text-left text-xs font-semibold text-neutral-900 hover:text-[#1F66B5] transition-colors cursor-pointer"
+                                      >
+                                        {cat.title}
+                                      </button>
+                                      <p className="text-[11px] text-neutral-400 font-mono mt-0.5">
+                                        #{cat.id}
+                                      </p>
+                                    </div>
+                                  </div>
+                                </td>
+                                <td className="py-3 px-3 max-w-[300px] xl:max-w-[360px]">
+                                  <p
+                                    title={cat.description}
+                                    className="text-neutral-500 truncate"
+                                  >
+                                    {cat.description}
+                                  </p>
+                                </td>
+                                <td className="py-3 px-3 whitespace-nowrap">
+                                  {cat.active ? (
+                                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/70 text-[11px] font-medium">
+                                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                                      <span>Aktif</span>
+                                    </span>
+                                  ) : (
+                                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-neutral-100 text-neutral-600 border border-neutral-200/80 text-[11px] font-medium">
+                                      <span className="w-1.5 h-1.5 rounded-full bg-neutral-400" />
+                                      <span>Tersembunyi</span>
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="py-3 px-3 whitespace-nowrap text-neutral-600 font-medium tabular-nums">
+                                  {clickCount} klik
+                                </td>
+                                <td className="py-3 pl-3 pr-4 whitespace-nowrap text-right">
+                                  <div className="inline-flex items-center justify-end gap-1">
+                                    <button
+                                      onClick={() => handleToggleCategoryActive(cat)}
+                                      className="p-1.5 rounded-lg border border-neutral-200 bg-white text-neutral-400 hover:text-neutral-900 hover:bg-neutral-50 transition-colors cursor-pointer"
+                                      title={cat.active ? 'Sembunyikan di web' : 'Tampilkan di web'}
+                                    >
+                                      {cat.active ? <Eye size={13} /> : <EyeOff size={13} />}
+                                    </button>
+                                    <button
+                                      onClick={() => openEditCategory(cat)}
+                                      className="p-1.5 rounded-lg border border-neutral-200 bg-white text-neutral-400 hover:text-[#1F66B5] hover:bg-[#EEF6FD] transition-colors cursor-pointer"
+                                      title="Edit kategori"
+                                    >
+                                      <Pencil size={13} />
+                                    </button>
+                                    <button
+                                      onClick={() => handleDeleteCategory(cat)}
+                                      className="p-1.5 rounded-lg border border-neutral-200 bg-white text-neutral-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                                      title="Hapus kategori"
+                                    >
+                                      <Trash2 size={13} />
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
               </section>
             )}
 
@@ -1534,28 +1879,23 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               const displayedArticles =
                 activeSection === 'featured' ? featuredArticles : filteredArticles;
               const isSearching = articleSearch.trim().length > 0;
-              const showSpotlight =
-                activeSection === 'featured' ||
-                (articleViewMode === 'grid' && !isSearching && articlePage === 1);
-              const spotlightArticle = showSpotlight
-                ? displayedArticles.find((a) => a.featured) || null
-                : null;
+              const isGridView =
+                activeSection === 'featured' || articleViewMode === 'grid';
 
-              const listPool =
-                activeSection === 'featured'
-                  ? []
-                  : articleViewMode === 'grid' && !isSearching
-                  ? displayedArticles.filter((a) => !a.featured)
-                  : displayedArticles;
-
-              const pageSize = articleViewMode === 'grid' ? 6 : 8;
-              const totalPages = Math.max(1, Math.ceil(listPool.length / pageSize));
+              const pageSize = isGridView ? 6 : 8;
+              const totalPages = Math.max(
+                1,
+                Math.ceil(displayedArticles.length / pageSize)
+              );
               const safePage = Math.min(articlePage, totalPages);
               const startIdx = (safePage - 1) * pageSize;
-              const paginatedArticles = listPool.slice(startIdx, startIdx + pageSize);
+              const paginatedArticles = displayedArticles.slice(
+                startIdx,
+                startIdx + pageSize
+              );
 
               return (
-                <section className="space-y-5 max-w-5xl">
+                <section className="space-y-5">
                   {/* Header & Controls Bar */}
                   <div className="flex flex-wrap items-end justify-between gap-3">
                     <div>
@@ -1679,7 +2019,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                               setArticleViewMode('list');
                               setArticlePage(1);
                             }}
-                            title="Tampilan Daftar Ringkas"
+                            title="Tampilan Tabel"
                             className={`w-7 h-7 rounded-md flex items-center justify-center transition-colors cursor-pointer ${
                               articleViewMode === 'list'
                                 ? 'bg-neutral-900 text-white'
@@ -1689,7 +2029,27 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                             <List size={14} />
                           </button>
                         </div>
+
+                        <button
+                          type="button"
+                          onClick={openCreateArticle}
+                          className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-neutral-900 hover:bg-black text-white text-xs font-semibold transition-all shadow-xs cursor-pointer active:scale-95"
+                        >
+                          <Plus size={14} />
+                          <span>Tulis Artikel</span>
+                        </button>
                       </div>
+                    )}
+
+                    {activeSection === 'featured' && (
+                      <button
+                        type="button"
+                        onClick={openCreateArticle}
+                        className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-neutral-900 hover:bg-black text-white text-xs font-semibold transition-all shadow-xs cursor-pointer active:scale-95"
+                      >
+                        <Plus size={14} />
+                        <span>Tulis Artikel</span>
+                      </button>
                     )}
                   </div>
 
@@ -1729,308 +2089,288 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                       )}
                     </div>
                   ) : (
-                    <div className="space-y-5">
-                      {/* SPOTLIGHT CARD: ARTIKEL UTAMA */}
-                      {spotlightArticle && (
-                        <article
-                          className={`rounded-2xl border border-neutral-200/80 bg-white overflow-hidden grid grid-cols-1 md:grid-cols-12 group hover:border-neutral-300 transition-all ${
-                            activeSection === 'featured' ? 'max-w-3xl' : 'max-w-4xl'
-                          }`}
-                        >
-                          <div className="md:col-span-5 relative h-44 md:h-auto md:min-h-[196px] bg-neutral-100 overflow-hidden">
-                            <img
-                              src={spotlightArticle.image}
-                              alt={spotlightArticle.title}
-                              loading="lazy"
-                              className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-500"
-                              onError={(e) => {
-                                e.currentTarget.src = '/images/bg-outlet.webp';
-                              }}
-                            />
-                            <div className="absolute inset-0 bg-gradient-to-t from-black/25 via-transparent to-transparent pointer-events-none" />
-                            <span className="absolute top-3 left-3 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#14355A]/95 text-white text-[10px] font-semibold tracking-wide backdrop-blur-xs">
-                              <Star size={10} className="fill-current" />
-                              <span>Artikel Utama</span>
-                            </span>
-                          </div>
-
-                          <div className="md:col-span-7 p-4 sm:p-5 flex flex-col justify-between">
-                            <div>
-                              <div className="flex flex-wrap items-center gap-2 mb-2.5">
-                                <span className="px-2.5 py-0.5 rounded-md bg-[#EEF6FD] text-[#14355A] text-[10px] font-bold uppercase tracking-wider">
-                                  {spotlightArticle.category}
-                                </span>
-                                <span className="px-2 py-0.5 rounded-md bg-neutral-100 text-neutral-700 text-[10px] font-semibold tabular-nums">
-                                  SEO {analyzeArticleSeo(spotlightArticle).score}%
-                                </span>
-                                <span className="text-[11px] text-neutral-400">
-                                  {spotlightArticle.date} · {spotlightArticle.author}
-                                </span>
-                              </div>
-
-                              <h3 className="text-sm sm:text-base font-bold text-neutral-900 leading-snug tracking-tight mb-1.5">
-                                {spotlightArticle.title}
-                              </h3>
-
-                              <p className="text-[11px] text-neutral-400 leading-relaxed">
-                                Tampil sebagai berita sorotan utama di sisi kiri bagian Cordova News Room pada halaman publik.
-                              </p>
-                            </div>
-
-                            <div className="pt-3.5 mt-4 border-t border-neutral-100 flex flex-wrap items-center justify-between gap-2">
-                              <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-neutral-500">
-                                <span className="w-1.5 h-1.5 rounded-full bg-[#1F66B5]" />
-                                <span>Sorotan aktif di website</span>
-                              </span>
-
-                              <div className="flex items-center gap-1.5">
-                                {onPreviewArticle && (
-                                  <button
-                                    onClick={() => onPreviewArticle(spotlightArticle.slug)}
-                                    className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-neutral-200 bg-white hover:bg-neutral-50 text-neutral-700 text-[11px] font-medium transition-colors cursor-pointer"
-                                    title="Buka halaman detail artikel"
-                                  >
-                                    <Eye size={12} />
-                                    <span>Baca</span>
-                                  </button>
-                                )}
-                                <button
-                                  onClick={() => handleToggleFeatured(spotlightArticle.id)}
-                                  className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-[#D8E7F8] bg-[#EEF6FD] text-[#14355A] hover:bg-[#E1EFFD] text-[11px] font-semibold transition-colors cursor-pointer"
-                                  title="Lepas status artikel utama"
-                                >
-                                  <Star size={12} className="fill-current" />
-                                  <span>Lepas Utama</span>
-                                </button>
-                                <button
-                                  onClick={() => openEditArticle(spotlightArticle)}
-                                  className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-neutral-200 bg-white hover:bg-neutral-50 text-neutral-700 text-[11px] font-medium transition-colors cursor-pointer"
-                                  title="Edit artikel"
-                                >
-                                  <Pencil size={12} />
-                                  <span>Edit</span>
-                                </button>
-                                <button
-                                  onClick={() => handleDeleteArticle(spotlightArticle)}
-                                  className="w-8 h-8 rounded-lg border border-neutral-200 bg-white text-neutral-400 hover:text-rose-600 hover:bg-rose-50 hover:border-rose-200 flex items-center justify-center transition-colors cursor-pointer"
-                                  title="Hapus artikel"
-                                >
-                                  <Trash2 size={13} />
-                                </button>
-                              </div>
-                            </div>
-                          </div>
-                        </article>
-                      )}
-
-                      {/* ARTIKEL LAINNYA / HASIL PENCARIAN (GRID ATAU LIST + PAGINATION) */}
-                      {listPool.length > 0 && (
-                        <div className="space-y-3">
-                          {spotlightArticle && (
-                            <div className="flex items-center justify-between">
-                              <h3 className="text-xs font-semibold text-neutral-500 uppercase tracking-wider">
-                                Artikel Lainnya ({listPool.length})
-                              </h3>
-                            </div>
-                          )}
-
-                          {articleViewMode === 'grid' ? (
-                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                              {paginatedArticles.map((art) => (
-                                <article
-                                  key={art.id}
-                                  className="rounded-2xl border border-neutral-200/80 bg-white overflow-hidden flex flex-col justify-between group hover:border-neutral-300 transition-all"
-                                >
-                                  <div>
-                                    <div className="relative h-36 bg-neutral-100 overflow-hidden">
-                                      <img
-                                        src={art.image}
-                                        alt={art.title}
-                                        loading="lazy"
-                                        className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-500"
-                                        onError={(e) => {
-                                          e.currentTarget.src = '/images/bg-outlet.webp';
-                                        }}
-                                      />
-                                      <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-md bg-white/95 backdrop-blur-xs text-neutral-800 text-[10px] font-bold uppercase tracking-wider border border-neutral-200/60">
-                                        {art.category}
-                                      </span>
-                                      <div className="absolute top-2.5 right-2.5 flex items-center gap-1">
-                                        {art.status === 'draft' && (
-                                          <span className="px-2 py-0.5 rounded-md bg-neutral-900/85 text-white text-[10px] font-semibold tracking-wide">
-                                            Draft
-                                          </span>
-                                        )}
-                                        <span className="px-2 py-0.5 rounded-md bg-white/95 backdrop-blur-xs text-[#14355A] text-[10px] font-semibold tabular-nums border border-neutral-200/60">
-                                          SEO {analyzeArticleSeo(art).score}%
-                                        </span>
-                                      </div>
-                                    </div>
-
-                                    <div className="p-3.5">
-                                      <h4 className="text-xs font-bold text-neutral-900 leading-snug line-clamp-2 mb-2">
-                                        {art.title}
-                                      </h4>
-                                      <div className="flex items-center justify-between text-[11px] text-neutral-400 gap-2">
-                                        <span className="truncate">{art.author}</span>
-                                        <span className="shrink-0">{art.date}</span>
-                                      </div>
-                                    </div>
-                                  </div>
-
-                                  <div className="px-3.5 py-2.5 border-t border-neutral-100 bg-neutral-50/40 flex items-center justify-between gap-2">
-                                    {art.status === 'draft' ? (
-                                      <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-neutral-400">
-                                        <span className="w-1.5 h-1.5 rounded-full bg-neutral-400" />
-                                        <span>Draft tersimpan</span>
-                                      </span>
-                                    ) : (
-                                      <button
-                                        onClick={() => handleToggleFeatured(art.id)}
-                                        className={`inline-flex items-center gap-1.5 text-[11px] font-medium transition-colors cursor-pointer ${
-                                          art.featured
-                                            ? 'text-[#14355A] font-semibold'
-                                            : 'text-neutral-500 hover:text-[#1F66B5]'
-                                        }`}
-                                        title={
-                                          art.featured
-                                            ? 'Lepas status artikel utama'
-                                            : 'Jadikan artikel utama'
-                                        }
-                                      >
-                                        <Star
-                                          size={13}
-                                          className={art.featured ? 'fill-current' : ''}
-                                        />
-                                        <span>
-                                          {art.featured ? 'Lepas Utama' : 'Jadikan Utama'}
-                                        </span>
-                                      </button>
-                                    )}
-
-                                    <div className="flex items-center gap-1">
-                                      {onPreviewArticle && (
-                                        <button
-                                          onClick={() => onPreviewArticle(art.slug)}
-                                          className="p-1.5 rounded-lg text-neutral-400 hover:text-neutral-900 hover:bg-neutral-100 transition-colors cursor-pointer"
-                                          title="Buka halaman detail artikel"
-                                        >
-                                          <Eye size={13} />
-                                        </button>
-                                      )}
-                                      <button
-                                        onClick={() => openEditArticle(art)}
-                                        className="p-1.5 rounded-lg text-neutral-400 hover:text-[#1F66B5] hover:bg-[#EEF6FD] transition-colors cursor-pointer"
-                                        title="Edit artikel"
-                                      >
-                                        <Pencil size={13} />
-                                      </button>
-                                      <button
-                                        onClick={() => handleDeleteArticle(art)}
-                                        className="p-1.5 rounded-lg text-neutral-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
-                                        title="Hapus artikel"
-                                      >
-                                        <Trash2 size={13} />
-                                      </button>
-                                    </div>
-                                  </div>
-                                </article>
-                              ))}
-                            </div>
-                          ) : (
-                            /* TAMPILAN DAFTAR RINGKAS UNTUK BANYAK ARTIKEL */
-                            <div className="rounded-2xl border border-neutral-200/80 bg-white divide-y divide-neutral-100 overflow-hidden">
-                              {paginatedArticles.map((art) => (
-                                <div
-                                  key={art.id}
-                                  className="px-4 py-3 flex items-center justify-between gap-3 hover:bg-neutral-50/60 transition-colors"
-                                >
-                                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="space-y-4">
+                      {/* DAFTAR ARTIKEL (GRID 3 KOLOM SERAGAM ATAU LIST + PAGINATION) */}
+                      {isGridView ? (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                          {paginatedArticles.map((art) => {
+                            const seoScore = analyzeArticleSeo(art).score;
+                            return (
+                              <article
+                                key={art.id}
+                                className={`rounded-2xl border bg-white overflow-hidden flex flex-col justify-between group transition-all ${
+                                  art.featured && art.status === 'published'
+                                    ? 'border-[#1F66B5]/40 hover:border-[#1F66B5]/60'
+                                    : 'border-neutral-200/80 hover:border-neutral-300'
+                                }`}
+                              >
+                                <div>
+                                  <div className="relative h-36 bg-neutral-100 overflow-hidden border-b border-neutral-100">
                                     <img
                                       src={art.image}
                                       alt={art.title}
                                       loading="lazy"
-                                      className="w-11 h-11 rounded-lg object-cover border border-neutral-200/80 shrink-0"
+                                      className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-500"
                                       onError={(e) => {
                                         e.currentTarget.src = '/images/bg-outlet.webp';
                                       }}
                                     />
-                                    <div className="min-w-0">
-                                      <div className="flex items-center gap-2 mb-0.5 flex-wrap">
-                                        <span className="px-2 py-0.5 rounded bg-neutral-100 text-neutral-700 text-[10px] font-bold uppercase">
+                                  </div>
+
+                                  <div className="p-3.5">
+                                    <div className="flex flex-wrap items-center justify-between gap-1.5 mb-2">
+                                      <div className="flex flex-wrap items-center gap-1.5">
+                                        <span className="px-2 py-0.5 rounded-md bg-neutral-100 text-neutral-700 text-[10px] font-bold uppercase tracking-wider">
                                           {art.category}
                                         </span>
-                                        {art.status === 'draft' && (
-                                          <span className="px-2 py-0.5 rounded bg-neutral-100 text-neutral-600 border border-neutral-200 text-[10px] font-semibold">
-                                            Draft
-                                          </span>
-                                        )}
-                                        <span className="px-2 py-0.5 rounded bg-[#EEF6FD] text-[#14355A] text-[10px] font-semibold tabular-nums">
-                                          SEO {analyzeArticleSeo(art).score}%
-                                        </span>
                                         {art.featured && art.status === 'published' && (
-                                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#EEF6FD] text-[#14355A] border border-[#D8E7F8] text-[10px] font-semibold">
+                                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#EEF6FD] text-[#14355A] text-[10px] font-semibold">
                                             <Star size={9} className="fill-current" />
                                             <span>Utama</span>
                                           </span>
                                         )}
-                                        <span className="text-[11px] text-neutral-400">
-                                          {art.date} · {art.author}
-                                        </span>
+                                        {art.status === 'draft' && (
+                                          <span className="px-2 py-0.5 rounded-md bg-amber-50 text-amber-700 text-[10px] font-semibold">
+                                            Draft
+                                          </span>
+                                        )}
                                       </div>
-                                      <h4 className="text-xs font-bold text-neutral-900 truncate">
-                                        {art.title}
-                                      </h4>
+                                      <span className="text-[10px] font-semibold text-neutral-400 tabular-nums">
+                                        SEO {seoScore}%
+                                      </span>
+                                    </div>
+
+                                    <h4 className="text-xs font-bold text-neutral-900 leading-snug line-clamp-2 mb-2">
+                                      {art.title}
+                                    </h4>
+                                    <div className="flex items-center justify-between text-[11px] text-neutral-400 gap-2">
+                                      <span className="truncate">{art.author}</span>
+                                      <span className="shrink-0">{art.date}</span>
                                     </div>
                                   </div>
+                                </div>
 
-                                  <div className="flex items-center gap-1 shrink-0">
+                                <div className="px-3.5 py-2.5 border-t border-neutral-100 bg-neutral-50/40 flex items-center justify-between gap-2">
+                                  {art.status === 'draft' ? (
+                                    <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-neutral-400">
+                                      <span className="w-1.5 h-1.5 rounded-full bg-neutral-400" />
+                                      <span>Draft tersimpan</span>
+                                    </span>
+                                  ) : (
+                                    <button
+                                      onClick={() => handleToggleFeatured(art.id)}
+                                      className={`inline-flex items-center gap-1.5 text-[11px] font-medium transition-colors cursor-pointer ${
+                                        art.featured
+                                          ? 'text-[#14355A] font-semibold'
+                                          : 'text-neutral-500 hover:text-[#1F66B5]'
+                                      }`}
+                                      title={
+                                        art.featured
+                                          ? 'Lepas status artikel utama'
+                                          : 'Jadikan artikel utama'
+                                      }
+                                    >
+                                      <Star
+                                        size={13}
+                                        className={art.featured ? 'fill-current' : ''}
+                                      />
+                                      <span>
+                                        {art.featured ? 'Lepas Utama' : 'Jadikan Utama'}
+                                      </span>
+                                    </button>
+                                  )}
+
+                                  <div className="flex items-center gap-1">
                                     {onPreviewArticle && (
                                       <button
                                         onClick={() => onPreviewArticle(art.slug)}
-                                        className="p-1.5 rounded-lg border border-neutral-200 text-neutral-400 hover:text-neutral-900 hover:bg-neutral-50 transition-colors cursor-pointer"
+                                        className="p-1.5 rounded-lg text-neutral-400 hover:text-neutral-900 hover:bg-neutral-100 transition-colors cursor-pointer"
                                         title="Buka halaman detail artikel"
                                       >
                                         <Eye size={13} />
                                       </button>
                                     )}
-                                    {art.status === 'published' && (
-                                      <button
-                                        onClick={() => handleToggleFeatured(art.id)}
-                                        className={`p-1.5 rounded-lg border transition-colors cursor-pointer ${
-                                          art.featured
-                                            ? 'bg-[#EEF6FD] text-[#14355A] border-[#D8E7F8]'
-                                            : 'bg-white text-neutral-400 border-neutral-200 hover:text-[#1F66B5]'
-                                        }`}
-                                        title={
-                                          art.featured
-                                            ? 'Lepas artikel utama'
-                                            : 'Jadikan artikel utama'
-                                        }
-                                      >
-                                        <Star
-                                          size={13}
-                                          className={art.featured ? 'fill-current' : ''}
-                                        />
-                                      </button>
-                                    )}
                                     <button
                                       onClick={() => openEditArticle(art)}
-                                      className="p-1.5 rounded-lg border border-neutral-200 text-neutral-400 hover:text-[#1F66B5] hover:bg-[#EEF6FD] transition-colors cursor-pointer"
+                                      className="p-1.5 rounded-lg text-neutral-400 hover:text-[#1F66B5] hover:bg-[#EEF6FD] transition-colors cursor-pointer"
                                       title="Edit artikel"
                                     >
                                       <Pencil size={13} />
                                     </button>
                                     <button
                                       onClick={() => handleDeleteArticle(art)}
-                                      className="p-1.5 rounded-lg border border-neutral-200 text-neutral-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                                      className="p-1.5 rounded-lg text-neutral-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
                                       title="Hapus artikel"
                                     >
                                       <Trash2 size={13} />
                                     </button>
                                   </div>
                                 </div>
-                              ))}
+                              </article>
+                            );
+                          })}
+                        </div>
+                          ) : (
+                            /* TAMPILAN TABEL ARTIKEL */
+                            <div className="rounded-2xl border border-neutral-200/80 bg-white overflow-hidden">
+                              <div className="overflow-x-auto">
+                                <table className="w-full text-left border-collapse min-w-[780px]">
+                                  <thead>
+                                    <tr className="border-b border-neutral-200/80 bg-neutral-50/80 text-[11px] font-semibold text-neutral-500 uppercase tracking-wider">
+                                      <th className="py-3 pl-4 pr-3 w-10 text-center">No</th>
+                                      <th className="py-3 px-3">Artikel</th>
+                                      <th className="py-3 px-3 whitespace-nowrap">Topik</th>
+                                      <th className="py-3 px-3 whitespace-nowrap">Status</th>
+                                      <th className="py-3 px-3 whitespace-nowrap">Penulis</th>
+                                      <th className="py-3 px-3 whitespace-nowrap">Tanggal</th>
+                                      <th className="py-3 px-3 whitespace-nowrap">SEO</th>
+                                      <th className="py-3 pl-3 pr-4 text-right whitespace-nowrap">Aksi</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody className="divide-y divide-neutral-100 text-xs">
+                                    {paginatedArticles.map((art, idx) => {
+                                      const seo = analyzeArticleSeo(art);
+                                      const rowNumber = startIdx + idx + 1;
+                                      return (
+                                        <tr
+                                          key={art.id}
+                                          className="hover:bg-neutral-50/70 transition-colors"
+                                        >
+                                          <td className="py-3 pl-4 pr-3 text-center text-[11px] text-neutral-400 tabular-nums font-medium">
+                                            {rowNumber}
+                                          </td>
+
+                                          <td className="py-3 px-3 max-w-[320px] xl:max-w-[380px]">
+                                            <div className="flex items-center gap-3 min-w-0">
+                                              <img
+                                                src={art.image}
+                                                alt={art.title}
+                                                loading="lazy"
+                                                className="w-10 h-10 rounded-lg object-cover border border-neutral-200/80 shrink-0 bg-neutral-100"
+                                                onError={(e) => {
+                                                  e.currentTarget.src = '/images/bg-outlet.webp';
+                                                }}
+                                              />
+                                              <div className="min-w-0">
+                                                <button
+                                                  type="button"
+                                                  onClick={() => openEditArticle(art)}
+                                                  title={art.title}
+                                                  className="block max-w-full text-left text-xs font-semibold text-neutral-900 hover:text-[#1F66B5] truncate transition-colors cursor-pointer"
+                                                >
+                                                  {art.title}
+                                                </button>
+                                                <p className="text-[11px] text-neutral-400 truncate mt-0.5 font-mono">
+                                                  /berita/{art.slug}
+                                                </p>
+                                              </div>
+                                            </div>
+                                          </td>
+
+                                          <td className="py-3 px-3 whitespace-nowrap">
+                                            <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-neutral-100 text-neutral-700 text-[10px] font-bold uppercase tracking-wider">
+                                              {art.category}
+                                            </span>
+                                          </td>
+
+                                          <td className="py-3 px-3 whitespace-nowrap">
+                                            {art.status === 'draft' ? (
+                                              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-neutral-100 text-neutral-600 border border-neutral-200/80 text-[11px] font-medium">
+                                                <span className="w-1.5 h-1.5 rounded-full bg-neutral-400" />
+                                                <span>Draft</span>
+                                              </span>
+                                            ) : (
+                                              <div className="inline-flex items-center gap-1.5">
+                                                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/70 text-[11px] font-medium">
+                                                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                                                  <span>Terbit</span>
+                                                </span>
+                                                {art.featured && (
+                                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#EEF6FD] text-[#14355A] border border-[#D8E7F8] text-[10px] font-semibold">
+                                                    <Star size={9} className="fill-current" />
+                                                    <span>Utama</span>
+                                                  </span>
+                                                )}
+                                              </div>
+                                            )}
+                                          </td>
+
+                                          <td className="py-3 px-3 whitespace-nowrap text-neutral-600 font-medium">
+                                            {art.author}
+                                          </td>
+
+                                          <td className="py-3 px-3 whitespace-nowrap text-neutral-500 tabular-nums">
+                                            {art.date}
+                                          </td>
+
+                                          <td className="py-3 px-3 whitespace-nowrap">
+                                            <span
+                                              title={`Status SEO: ${seo.grade}`}
+                                              className={`inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold tabular-nums ${
+                                                seo.score >= 80
+                                                  ? 'bg-[#EEF6FD] text-[#14355A]'
+                                                  : seo.score >= 55
+                                                  ? 'bg-amber-50 text-amber-700'
+                                                  : 'bg-neutral-100 text-neutral-600'
+                                              }`}
+                                            >
+                                              {seo.score}%
+                                            </span>
+                                          </td>
+
+                                          <td className="py-3 pl-3 pr-4 whitespace-nowrap text-right">
+                                            <div className="inline-flex items-center justify-end gap-1">
+                                              {onPreviewArticle && (
+                                                <button
+                                                  onClick={() => onPreviewArticle(art.slug)}
+                                                  className="p-1.5 rounded-lg border border-neutral-200 bg-white text-neutral-400 hover:text-neutral-900 hover:bg-neutral-50 transition-colors cursor-pointer"
+                                                  title="Buka halaman detail artikel"
+                                                >
+                                                  <Eye size={13} />
+                                                </button>
+                                              )}
+                                              {art.status === 'published' && (
+                                                <button
+                                                  onClick={() => handleToggleFeatured(art.id)}
+                                                  className={`p-1.5 rounded-lg border transition-colors cursor-pointer ${
+                                                    art.featured
+                                                      ? 'bg-[#EEF6FD] text-[#14355A] border-[#D8E7F8]'
+                                                      : 'bg-white text-neutral-400 border-neutral-200 hover:text-[#1F66B5]'
+                                                  }`}
+                                                  title={
+                                                    art.featured
+                                                      ? 'Lepas artikel utama'
+                                                      : 'Jadikan artikel utama'
+                                                  }
+                                                >
+                                                  <Star
+                                                    size={13}
+                                                    className={art.featured ? 'fill-current' : ''}
+                                                  />
+                                                </button>
+                                              )}
+                                              <button
+                                                onClick={() => openEditArticle(art)}
+                                                className="p-1.5 rounded-lg border border-neutral-200 bg-white text-neutral-400 hover:text-[#1F66B5] hover:bg-[#EEF6FD] transition-colors cursor-pointer"
+                                                title="Edit artikel"
+                                              >
+                                                <Pencil size={13} />
+                                              </button>
+                                              <button
+                                                onClick={() => handleDeleteArticle(art)}
+                                                className="p-1.5 rounded-lg border border-neutral-200 bg-white text-neutral-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                                                title="Hapus artikel"
+                                              >
+                                                <Trash2 size={13} />
+                                              </button>
+                                            </div>
+                                          </td>
+                                        </tr>
+                                      );
+                                    })}
+                                  </tbody>
+                                </table>
+                              </div>
                             </div>
                           )}
 
@@ -2039,8 +2379,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                             <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
                               <span className="text-[11px] text-neutral-400 tabular-nums">
                                 Menampilkan {startIdx + 1}–
-                                {Math.min(startIdx + pageSize, listPool.length)} dari{' '}
-                                {listPool.length} artikel
+                                {Math.min(startIdx + pageSize, displayedArticles.length)} dari{' '}
+                                {displayedArticles.length} artikel
                               </span>
 
                               <div className="flex items-center gap-1">
@@ -2085,8 +2425,6 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                               </div>
                             </div>
                           )}
-                        </div>
-                      )}
                     </div>
                   )}
                 </section>
@@ -2116,16 +2454,102 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                     </h2>
                   </div>
 
-                  {editingArticleId !== null && onPreviewArticle && articleForm.slug && (
-                    <button
-                      type="button"
-                      onClick={() => onPreviewArticle(articleForm.slug)}
-                      className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-neutral-200/90 bg-white hover:bg-neutral-50 text-neutral-700 text-xs font-medium transition-colors cursor-pointer"
-                    >
-                      <Eye size={13} />
-                      <span>Pratinjau Publik</span>
-                    </button>
-                  )}
+                  <div className="flex flex-wrap items-center gap-2">
+                    {/* Switcher Mode Tulis / Pratinjau Langsung */}
+                    <div className="inline-flex items-center rounded-lg border border-neutral-200/90 bg-white p-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setEditorTab('write')}
+                        className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                          editorTab === 'write'
+                            ? 'bg-neutral-900 text-white'
+                            : 'text-neutral-500 hover:text-neutral-900'
+                        }`}
+                      >
+                        <Pencil size={12} />
+                        <span>Tulis</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditorTab('preview')}
+                        className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                          editorTab === 'preview'
+                            ? 'bg-neutral-900 text-white'
+                            : 'text-neutral-500 hover:text-neutral-900'
+                        }`}
+                      >
+                        <Eye size={12} />
+                        <span>Pratinjau</span>
+                      </button>
+                    </div>
+
+                    {editingArticleId !== null && onPreviewArticle && articleForm.slug && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (isArticleDirty) {
+                            setConfirmModal({
+                              title: 'Buka Halaman Publik Tanpa Menyimpan?',
+                              description:
+                                'Halaman publik hanya menampilkan versi yang terakhir disimpan. Gunakan tab "Pratinjau" di editor untuk melihat ketikan terbaru Anda, atau lanjutkan keluar sekarang.',
+                              confirmLabel: 'Tetap Buka Publik',
+                              tone: 'warning',
+                              onConfirm: () => {
+                                setInitialArticleSnapshot('');
+                                onPreviewArticle(articleForm.slug);
+                              },
+                            });
+                          } else {
+                            onPreviewArticle(articleForm.slug);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-neutral-200/90 bg-white hover:bg-neutral-50 text-neutral-700 text-xs font-medium transition-colors cursor-pointer"
+                      >
+                        <Globe size={13} />
+                        <span>Halaman Publik</span>
+                      </button>
+                    )}
+
+                    {articleForm.status === 'draft' ? (
+                      <>
+                        <button
+                          type="submit"
+                          form="article-editor-form"
+                          className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-neutral-200/90 bg-white hover:bg-neutral-50 text-neutral-700 text-xs font-semibold transition-colors cursor-pointer"
+                        >
+                          <Save size={13} />
+                          <span>Simpan Draft</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => saveArticleWithStatus('published')}
+                          className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg bg-neutral-900 hover:bg-black text-white text-xs font-semibold transition-all shadow-xs cursor-pointer active:scale-95"
+                        >
+                          <span>Publikasikan</span>
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => saveArticleWithStatus('draft')}
+                          className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-neutral-200/90 bg-white hover:bg-neutral-50 text-neutral-700 text-xs font-semibold transition-colors cursor-pointer"
+                        >
+                          <span>Simpan Draft</span>
+                        </button>
+                        <button
+                          type="submit"
+                          form="article-editor-form"
+                          className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg bg-neutral-900 hover:bg-black text-white text-xs font-semibold transition-all shadow-xs cursor-pointer active:scale-95"
+                        >
+                          <Save size={13} />
+                          <span>
+                            {editingArticleId !== null ? 'Simpan Perubahan' : 'Publikasikan'}
+                          </span>
+                        </button>
+                      </>
+                    )}
+                  </div>
                 </div>
 
                 {/* 2-Column Spacious Editorial Form */}
@@ -2134,8 +2558,195 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                   onSubmit={handleSaveArticle}
                   className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start"
                 >
-                  {/* LEFT COLUMN: WRITING CANVAS (8 COLS) */}
+                  {/* LEFT COLUMN: WRITING CANVAS OR LIVE PREVIEW (8 COLS) */}
                   <div className="xl:col-span-8 space-y-5">
+                    {editorTab === 'preview' ? (() => {
+                      const previewBlocks = articleForm.content
+                        .split(/\n\s*\n/)
+                        .map((b) => b.trim())
+                        .filter(Boolean);
+                      const previewKeywords = Array.from(
+                        new Set([
+                          ...(articleForm.focusKeyword.trim()
+                            ? [articleForm.focusKeyword.trim()]
+                            : []),
+                          ...articleForm.keywordsText
+                            .split(',')
+                            .map((k) => k.trim())
+                            .filter(Boolean),
+                        ])
+                      );
+                      const existingArticle =
+                        editingArticleId !== null
+                          ? articles.find((a) => a.id === editingArticleId)
+                          : null;
+                      const previewDate =
+                        existingArticle?.date ||
+                        new Intl.DateTimeFormat('id-ID', {
+                          day: 'numeric',
+                          month: 'long',
+                          year: 'numeric',
+                        }).format(new Date());
+                      const previewReadMinutes = Math.max(
+                        1,
+                        Math.ceil(liveSeoAnalysis.wordCount / 180)
+                      );
+
+                      return (
+                        <div className="rounded-2xl border border-neutral-200/80 bg-white overflow-hidden">
+                          {/* Preview Top Banner */}
+                          <div className="px-5 py-3 bg-[#F8FAFC] border-b border-neutral-200/80 flex flex-wrap items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-2 text-[11px] font-medium text-[#14355A]">
+                              <Eye size={13} className="text-[#1F66B5]" />
+                              <span>Pratinjau Langsung Artikel (Live Preview)</span>
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setEditorTab('write')}
+                              className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#1F66B5] hover:underline cursor-pointer"
+                            >
+                              <Pencil size={11} />
+                              <span>Kembali Menulis</span>
+                            </button>
+                          </div>
+
+                          <div className="p-6 sm:p-8 font-['Poppins']">
+                            {/* Category & Status Pills */}
+                            <div className="flex flex-wrap items-center gap-2 mb-4">
+                              <span className="px-3 py-1 rounded-full bg-[#EEF6FD] text-[#14355A] text-[11px] font-semibold uppercase tracking-wider">
+                                {articleForm.category}
+                              </span>
+                              {articleForm.featured && articleForm.status === 'published' && (
+                                <span className="px-3 py-1 rounded-full bg-[#14355A] text-white text-[11px] font-medium">
+                                  Berita Utama
+                                </span>
+                              )}
+                              {articleForm.status === 'draft' && (
+                                <span className="px-3 py-1 rounded-full bg-amber-50 text-amber-700 border border-amber-200/80 text-[11px] font-medium">
+                                  Draft
+                                </span>
+                              )}
+                            </div>
+
+                            {/* Live H1 Headline */}
+                            <h1 className="text-2xl sm:text-3xl font-semibold text-[#14355A] leading-snug tracking-tight mb-3.5">
+                              {articleForm.title.trim() || (
+                                <span className="text-neutral-300">
+                                  Judul artikel belum diisi...
+                                </span>
+                              )}
+                            </h1>
+
+                            {/* Live Excerpt */}
+                            {articleForm.excerpt.trim() && (
+                              <p className="text-sm sm:text-base text-neutral-500 leading-relaxed mb-5">
+                                {articleForm.excerpt}
+                              </p>
+                            )}
+
+                            {/* Metadata Bar */}
+                            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 py-3.5 border-y border-neutral-200/80 mb-7 text-xs text-neutral-500">
+                              <span className="inline-flex items-center gap-1.5 font-medium text-neutral-800">
+                                <User size={14} className="text-[#1F66B5]" />
+                                <span>{articleForm.author.trim() || 'Admin Cordova'}</span>
+                              </span>
+                              <span className="inline-flex items-center gap-1.5">
+                                <Calendar size={14} className="text-neutral-400" />
+                                <span>{previewDate}</span>
+                              </span>
+                              <span className="inline-flex items-center gap-1.5">
+                                <Clock size={14} className="text-neutral-400" />
+                                <span>{previewReadMinutes} menit baca</span>
+                              </span>
+                            </div>
+
+                            {/* Cover Image Figure */}
+                            {articleForm.image.trim() && !articleImgError && (
+                              <figure className="mb-8">
+                                <div className="w-full aspect-[16/9] rounded-2xl overflow-hidden bg-neutral-100 border border-neutral-200/70">
+                                  <img
+                                    src={articleForm.image}
+                                    alt={articleForm.imageAlt || articleForm.title}
+                                    className="w-full h-full object-cover"
+                                  />
+                                </div>
+                                {articleForm.imageAlt.trim() && (
+                                  <figcaption className="mt-2 text-xs text-neutral-400">
+                                    {articleForm.imageAlt}
+                                  </figcaption>
+                                )}
+                              </figure>
+                            )}
+
+                            {/* Parsed Body Blocks */}
+                            {previewBlocks.length === 0 ? (
+                              <div className="py-10 text-center rounded-xl border border-dashed border-neutral-200 bg-neutral-50/50 text-xs text-neutral-400">
+                                Belum ada isi naskah artikel. Klik{' '}
+                                <button
+                                  type="button"
+                                  onClick={() => setEditorTab('write')}
+                                  className="text-[#1F66B5] font-semibold hover:underline cursor-pointer"
+                                >
+                                  Mode Tulis
+                                </button>{' '}
+                                untuk mulai menulis.
+                              </div>
+                            ) : (
+                              <div className="space-y-4 text-[15px] text-neutral-700 leading-[1.85]">
+                                {previewBlocks.map((block, index) => {
+                                  if (block.startsWith('## ')) {
+                                    return (
+                                      <h2
+                                        key={index}
+                                        className="text-lg sm:text-xl font-semibold text-[#14355A] pt-3 tracking-tight"
+                                      >
+                                        {block.replace(/^##\s+/, '')}
+                                      </h2>
+                                    );
+                                  }
+
+                                  if (block.startsWith('> ')) {
+                                    return (
+                                      <blockquote
+                                        key={index}
+                                        className="my-5 pl-5 py-3 border-l-[3px] border-[#1F66B5] bg-[#F8FAFC] rounded-r-xl text-[#14355A] text-sm sm:text-base italic leading-relaxed"
+                                      >
+                                        {block.replace(/^>\s+/, '')}
+                                      </blockquote>
+                                    );
+                                  }
+
+                                  return (
+                                    <p key={index} className="whitespace-pre-line">
+                                      {block}
+                                    </p>
+                                  );
+                                })}
+                              </div>
+                            )}
+
+                            {/* Topical SEO Keywords */}
+                            {previewKeywords.length > 0 && (
+                              <div className="mt-8 pt-5 border-t border-neutral-200/80 flex flex-wrap items-center gap-2">
+                                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-neutral-400 mr-1">
+                                  <Tag size={13} />
+                                  <span>Topik:</span>
+                                </span>
+                                {previewKeywords.map((kw) => (
+                                  <span
+                                    key={kw}
+                                    className="px-3 py-1 rounded-full bg-neutral-100 text-neutral-600 text-xs font-medium"
+                                  >
+                                    #{kw}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })() : (
+                      <>
                     {/* Judul & Lead */}
                     <div className="rounded-2xl border border-neutral-200/80 bg-white p-5 sm:p-6 space-y-4">
                       <div>
@@ -2209,34 +2820,61 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                             e.preventDefault();
                             void handleImageFileUpload('article', e.dataTransfer.files?.[0]);
                           }}
-                          className={`md:col-span-5 relative aspect-[16/9] rounded-xl bg-neutral-100 border-2 border-dashed overflow-hidden transition-colors ${
+                          className={`md:col-span-5 relative aspect-[16/9] rounded-xl border-2 border-dashed overflow-hidden transition-colors ${
                             dragTarget === 'article'
                               ? 'border-[#1F66B5] bg-[#EEF6FD]'
-                              : 'border-neutral-200/80'
+                              : articleForm.image.trim() && !articleImgError
+                              ? 'border-neutral-200/80 bg-neutral-100'
+                              : 'border-neutral-200/90 bg-neutral-50/80 hover:bg-[#EEF6FD]/40 hover:border-[#1F66B5]/60'
                           }`}
                         >
-                          <img
-                            src={articleForm.image || '/images/bg-outlet.webp'}
-                            alt={articleForm.imageAlt || articleForm.title || 'Pratinjau sampul'}
-                            className="w-full h-full object-cover"
-                            onError={(e) => {
-                              e.currentTarget.src = '/images/bg-outlet.webp';
-                            }}
-                          />
-                          <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/60 via-black/20 to-transparent px-3 py-2 flex items-center justify-between text-[10px] text-white/90">
-                            <span>Tarik foto ke sini atau klik Unggah</span>
-                            {articleForm.image.startsWith('data:image/') && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setArticleForm((prev) => ({ ...prev, image: '' }))
-                                }
-                                className="underline hover:text-white cursor-pointer"
-                              >
-                                Reset
-                              </button>
-                            )}
-                          </div>
+                          {articleForm.image.trim() && !articleImgError ? (
+                            <>
+                              <img
+                                src={articleForm.image}
+                                alt={articleForm.imageAlt || articleForm.title || 'Pratinjau sampul'}
+                                className="w-full h-full object-cover"
+                                onError={() => setArticleImgError(true)}
+                              />
+                              <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/65 via-black/25 to-transparent px-3 py-2 flex items-center justify-between text-[10px] text-white/95">
+                                <span>Tarik foto baru untuk mengganti</span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setArticleForm((prev) => ({ ...prev, image: '' }))
+                                  }
+                                  className="underline hover:text-white cursor-pointer font-medium"
+                                >
+                                  Hapus
+                                </button>
+                              </div>
+                            </>
+                          ) : (
+                            <label className="w-full h-full flex flex-col items-center justify-center text-center p-4 cursor-pointer">
+                              <div className="w-10 h-10 rounded-xl bg-white border border-neutral-200/80 text-[#1F66B5] shadow-2xs flex items-center justify-center mb-2">
+                                <ImagePlus size={18} />
+                              </div>
+                              <span className="text-[11px] font-semibold text-neutral-700 leading-snug">
+                                {uploadingTarget === 'article'
+                                  ? 'Memproses gambar...'
+                                  : 'Klik atau tarik file gambar ke sini'}
+                              </span>
+                              <span className="text-[10px] text-neutral-400 mt-0.5">
+                                {articleForm.image.trim() && articleImgError
+                                  ? 'Gambar dari URL belum dapat dimuat'
+                                  : 'JPG, PNG, atau WebP (maks. 10 MB)'}
+                              </span>
+                              <input
+                                type="file"
+                                accept="image/*"
+                                className="hidden"
+                                onChange={(e) => {
+                                  void handleImageFileUpload('article', e.target.files?.[0]);
+                                  e.target.value = '';
+                                }}
+                              />
+                            </label>
+                          )}
                         </div>
 
                         <div className="md:col-span-7 space-y-3">
@@ -2264,7 +2902,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                               placeholder={
                                 articleForm.image.startsWith('data:image/')
                                   ? 'Foto lokal aktif — tempel URL di sini untuk mengganti'
-                                  : '/images/bg-outlet.webp atau unggah foto langsung'
+                                  : 'Tempel URL gambar (opsional) atau unggah file...'
                               }
                               className="w-full h-9 px-3 rounded-lg border border-neutral-200 text-xs text-neutral-900 placeholder:text-neutral-400 focus:outline-none focus:border-[#1F66B5]"
                             />
@@ -2298,28 +2936,35 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                           Isi Lengkap Artikel
                         </label>
 
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
                           <button
                             type="button"
-                            onClick={() => insertContentSnippet('## Subjudul Bagian Baru')}
+                            onClick={() => insertContentBlock('subheading')}
                             className="inline-flex items-center gap-1 h-7 px-2.5 rounded-md border border-neutral-200 bg-white hover:bg-neutral-50 text-[11px] font-medium text-neutral-600 cursor-pointer"
-                            title="Sisipkan subjudul H2"
+                            title="Sisipkan atau ubah teks terpilih menjadi subjudul H2 di posisi kursor"
                           >
                             <Heading2 size={12} />
                             <span>Subjudul</span>
                           </button>
                           <button
                             type="button"
-                            onClick={() =>
-                              insertContentSnippet('> "Tulis kutipan penting di sini..."')
-                            }
+                            onClick={() => insertContentBlock('quote')}
                             className="inline-flex items-center gap-1 h-7 px-2.5 rounded-md border border-neutral-200 bg-white hover:bg-neutral-50 text-[11px] font-medium text-neutral-600 cursor-pointer"
-                            title="Sisipkan blok kutipan"
+                            title="Sisipkan atau ubah teks terpilih menjadi blok kutipan di posisi kursor"
                           >
                             <Quote size={11} />
                             <span>Kutipan</span>
                           </button>
-                          <span className="text-[11px] text-neutral-400 pl-2 tabular-nums">
+                          <button
+                            type="button"
+                            onClick={() => setEditorTab('preview')}
+                            className="inline-flex items-center gap-1 h-7 px-2.5 rounded-md border border-neutral-200 bg-white hover:bg-neutral-50 text-[11px] font-medium text-neutral-600 cursor-pointer"
+                            title="Lihat pratinjau langsung hasil format artikel"
+                          >
+                            <Eye size={11} />
+                            <span>Pratinjau</span>
+                          </button>
+                          <span className="text-[11px] text-neutral-400 pl-1.5 tabular-nums">
                             {liveSeoAnalysis.wordCount} kata · ~
                             {Math.max(1, Math.ceil(liveSeoAnalysis.wordCount / 180))} mnt
                           </span>
@@ -2327,6 +2972,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                       </div>
 
                       <textarea
+                        ref={contentTextareaRef}
                         rows={14}
                         value={articleForm.content}
                         onChange={(e) =>
@@ -2336,6 +2982,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                         className="w-full p-4 rounded-xl border border-neutral-200 text-sm text-neutral-800 placeholder:text-neutral-400 focus:outline-none focus:border-[#1F66B5] resize-y leading-[1.8] min-h-[320px] transition-colors"
                       />
                     </div>
+                      </>
+                    )}
                   </div>
 
                   {/* RIGHT COLUMN: PUBLISHING & LIVE SEO SIDEBAR (4 COLS) */}
@@ -2695,8 +3343,14 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           MODAL 1: TAMBAH / EDIT KATEGORI PRODUK
           ======================================================== */}
       {isCategoryModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-[2px] flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-5 shadow-2xl border border-neutral-200">
+        <div
+          onClick={() => setIsCategoryModalOpen(false)}
+          className="fixed inset-0 z-50 bg-black/40 backdrop-blur-[2px] flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-2xl max-w-md w-full p-5 shadow-2xl border border-neutral-200"
+          >
             <div className="flex items-center justify-between pb-3 border-b border-neutral-100 mb-4">
               <div className="flex items-center gap-2">
                 <div className="w-8 h-8 rounded-lg bg-neutral-100 text-neutral-700 flex items-center justify-center">
@@ -2781,34 +3435,61 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                     e.preventDefault();
                     void handleImageFileUpload('category', e.dataTransfer.files?.[0]);
                   }}
-                  className={`relative h-32 rounded-xl border-2 border-dashed overflow-hidden bg-neutral-100 transition-colors ${
+                  className={`relative h-32 rounded-xl border-2 border-dashed overflow-hidden transition-colors ${
                     dragTarget === 'category'
                       ? 'border-[#1F66B5] bg-[#EEF6FD]'
-                      : 'border-neutral-200/80'
+                      : categoryForm.image.trim() && !categoryImgError
+                      ? 'border-neutral-200/80 bg-neutral-100'
+                      : 'border-neutral-200/90 bg-neutral-50/80 hover:bg-[#EEF6FD]/40 hover:border-[#1F66B5]/60'
                   }`}
                 >
-                  <img
-                    src={categoryForm.image || '/images/alquran.webp'}
-                    alt={categoryForm.title || 'Pratinjau kategori'}
-                    className="w-full h-full object-cover"
-                    onError={(e) => {
-                      e.currentTarget.src = '/images/alquran.webp';
-                    }}
-                  />
-                  <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/60 via-black/20 to-transparent px-3 py-1.5 flex items-center justify-between text-[10px] text-white/90">
-                    <span>Tarik foto ke sini atau klik Unggah</span>
-                    {categoryForm.image.startsWith('data:image/') && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setCategoryForm((prev) => ({ ...prev, image: '' }))
-                        }
-                        className="underline hover:text-white cursor-pointer"
-                      >
-                        Reset
-                      </button>
-                    )}
-                  </div>
+                  {categoryForm.image.trim() && !categoryImgError ? (
+                    <>
+                      <img
+                        src={categoryForm.image}
+                        alt={categoryForm.title || 'Pratinjau kategori'}
+                        className="w-full h-full object-cover"
+                        onError={() => setCategoryImgError(true)}
+                      />
+                      <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/65 via-black/25 to-transparent px-3 py-1.5 flex items-center justify-between text-[10px] text-white/95">
+                        <span>Tarik foto baru untuk mengganti</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCategoryForm((prev) => ({ ...prev, image: '' }))
+                          }
+                          className="underline hover:text-white cursor-pointer font-medium"
+                        >
+                          Hapus
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <label className="w-full h-full flex flex-col items-center justify-center text-center p-3 cursor-pointer">
+                      <div className="w-9 h-9 rounded-xl bg-white border border-neutral-200/80 text-[#1F66B5] shadow-2xs flex items-center justify-center mb-1.5">
+                        <ImagePlus size={16} />
+                      </div>
+                      <span className="text-[11px] font-semibold text-neutral-700 leading-snug">
+                        {uploadingTarget === 'category'
+                          ? 'Memproses gambar...'
+                          : 'Klik atau tarik file gambar ke sini'}
+                      </span>
+                      <span className="text-[10px] text-neutral-400 mt-0.5">
+                        {categoryForm.image.trim() && categoryImgError
+                          ? 'Gambar dari URL belum dapat dimuat'
+                          : 'JPG, PNG, atau WebP (maks. 10 MB)'}
+                      </span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => {
+                          void handleImageFileUpload('category', e.target.files?.[0]);
+                          e.target.value = '';
+                        }}
+                      />
+                    </label>
+                  )}
                 </div>
 
                 <input
@@ -2824,7 +3505,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                   placeholder={
                     categoryForm.image.startsWith('data:image/')
                       ? 'Foto lokal aktif — tempel URL di sini untuk mengganti'
-                      : '/images/alquran.webp atau unggah foto langsung'
+                      : 'Tempel URL gambar (opsional) atau unggah file...'
                   }
                   className="w-full h-9 px-3 rounded-lg border border-neutral-200 text-xs text-neutral-900 placeholder:text-neutral-400 focus:outline-none focus:border-[#1F66B5]"
                 />
@@ -2846,6 +3527,80 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================
+          MODAL 2: KONFIRMASI AKSI (HAPUS / RESET)
+          ======================================================== */}
+      {confirmModal && (
+        <div
+          onClick={() => setConfirmModal(null)}
+          className="fixed inset-0 z-[55] bg-black/40 backdrop-blur-[2px] flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="confirm-modal-title"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-2xl max-w-sm w-full p-5 shadow-2xl border border-neutral-200"
+          >
+            <div className="flex items-start gap-3">
+              <div
+                className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                  confirmModal.tone === 'danger'
+                    ? 'bg-rose-50 text-rose-600'
+                    : 'bg-amber-50 text-amber-600'
+                }`}
+              >
+                <AlertTriangle size={18} />
+              </div>
+              <div className="min-w-0 flex-1">
+                <h3
+                  id="confirm-modal-title"
+                  className="text-sm font-bold text-neutral-900 leading-snug"
+                >
+                  {confirmModal.title}
+                </h3>
+                <p className="text-xs text-neutral-500 leading-relaxed mt-1.5">
+                  {confirmModal.description}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setConfirmModal(null)}
+                aria-label="Tutup dialog"
+                className="text-neutral-400 hover:text-neutral-700 p-1 rounded-lg cursor-pointer shrink-0 -mt-1 -mr-1"
+              >
+                <X size={15} />
+              </button>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 mt-5 pt-3.5 border-t border-neutral-100">
+              <button
+                type="button"
+                onClick={() => setConfirmModal(null)}
+                className="h-9 px-3.5 rounded-lg border border-neutral-200 bg-white hover:bg-neutral-50 text-xs font-medium text-neutral-700 transition-colors cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const action = confirmModal.onConfirm;
+                  setConfirmModal(null);
+                  action();
+                }}
+                className={`h-9 px-4 rounded-lg text-xs font-semibold text-white transition-colors cursor-pointer ${
+                  confirmModal.tone === 'danger'
+                    ? 'bg-rose-600 hover:bg-rose-700'
+                    : 'bg-neutral-900 hover:bg-black'
+                }`}
+              >
+                {confirmModal.confirmLabel}
+              </button>
+            </div>
           </div>
         </div>
       )}

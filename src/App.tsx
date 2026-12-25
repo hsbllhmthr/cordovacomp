@@ -190,6 +190,7 @@ export const App: React.FC = () => {
               <PageLoader />
             ) : adminSession.authenticated ? (
               <AdminDashboardPage
+                adminEmail={adminSession.email}
                 onNavigateHome={() => navigateToHome()}
                 onLogout={() => {
                   void handleLogout();
