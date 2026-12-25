@@ -1,6 +1,11 @@
 import { useSyncExternalStore } from 'react';
 import { slugifyTitle } from '@/lib/articleSeo';
-import { isSupabaseConfigured, supabase } from '@/lib/supabase';
+import {
+  isSupabaseConfigured,
+  supabase,
+  supabaseAnonKey,
+  supabaseUrl,
+} from '@/lib/supabase';
 
 export interface CmsCategory {
   id: string;
@@ -71,15 +76,32 @@ export type CtaChannel = 'whatsapp' | 'maps' | 'socialMarketplace';
 const STORAGE_KEY = 'cordova_cms_state_v2';
 const LEGACY_STORAGE_KEY = 'cordova_cms_state_v1';
 const DEVICE_ID_KEY = 'cordova_device_id_v1';
-const DEVICE_LEDGER_KEY = 'cordova_device_tracked_v1';
+const DEVICE_LEDGER_KEY = 'cordova_device_tracked_v2';
+const LEGACY_DEVICE_LEDGER_KEY = 'cordova_device_tracked_v1';
 const CHANNEL_NAME = 'cordova_cms_realtime_sync';
+const CLICK_COOLDOWN_MS = 2500;
 
 interface DeviceTrackingLedger {
   deviceId: string;
-  pageView: boolean;
-  ctaChannels: Partial<Record<CtaChannel, boolean>>;
-  categories: Record<string, boolean>;
-  inquiry: boolean;
+  lastPageViewDate: string | null;
+}
+
+const recentInteractionTimestamps = new Map<string, number>();
+let pageViewInFlightDate: string | null = null;
+
+function isWithinCooldown(cooldownKey: string): boolean {
+  const now = Date.now();
+  const prev = recentInteractionTimestamps.get(cooldownKey) ?? 0;
+  if (now - prev < CLICK_COOLDOWN_MS) {
+    return true;
+  }
+  recentInteractionTimestamps.set(cooldownKey, now);
+  return false;
+}
+
+function generateInteractionKey(prefix: string): string {
+  const rand = Math.random().toString(36).slice(2, 8);
+  return `${prefix}:${Date.now()}-${rand}`;
 }
 
 function getOrCreateDeviceId(): string {
@@ -102,22 +124,21 @@ function readDeviceLedger(): DeviceTrackingLedger {
   const deviceId = getOrCreateDeviceId();
   const empty: DeviceTrackingLedger = {
     deviceId,
-    pageView: false,
-    ctaChannels: {},
-    categories: {},
-    inquiry: false,
+    lastPageViewDate: null,
   };
   if (typeof window === 'undefined') return empty;
   try {
+    // Hapus ledger v1 permanen yang sebelumnya mengunci tracking selamanya
+    window.localStorage.removeItem(LEGACY_DEVICE_LEDGER_KEY);
     const raw = window.localStorage.getItem(DEVICE_LEDGER_KEY);
     if (!raw) return empty;
     const parsed = JSON.parse(raw) as Partial<DeviceTrackingLedger>;
     return {
       deviceId,
-      pageView: Boolean(parsed.pageView),
-      ctaChannels: parsed.ctaChannels ?? {},
-      categories: parsed.categories ?? {},
-      inquiry: Boolean(parsed.inquiry),
+      lastPageViewDate:
+        typeof parsed.lastPageViewDate === 'string'
+          ? parsed.lastPageViewDate
+          : null,
     };
   } catch {
     return empty;
@@ -542,19 +563,42 @@ function loadInitialState(): CmsState {
   return createDefaultState();
 }
 
+type CmsBroadcastMessage =
+  | { kind: 'full_state'; data: CmsState }
+  | { kind: 'supabase_sync' };
+
 let state: CmsState = loadInitialState();
 const listeners = new Set<() => void>();
 
 let channel: BroadcastChannel | null = null;
 if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
   channel = new BroadcastChannel(CHANNEL_NAME);
-  channel.onmessage = (event: MessageEvent<CmsState>) => {
-    if (event.data && Array.isArray(event.data.categories)) {
+  channel.onmessage = (event: MessageEvent<CmsBroadcastMessage | CmsState>) => {
+    const payload = event.data;
+    if (!payload || typeof payload !== 'object') return;
+
+    if ('kind' in payload && payload.kind === 'supabase_sync') {
+      void refreshCmsFromSupabase();
+      return;
+    }
+
+    const incomingState =
+      'kind' in payload && payload.kind === 'full_state'
+        ? payload.data
+        : (payload as CmsState);
+
+    if (incomingState && Array.isArray(incomingState.categories)) {
       state = {
-        ...event.data,
-        analytics: normalizeAnalytics(event.data.analytics),
+        ...incomingState,
+        // Saat Supabase aktif, jangan biarkan tab publik menimpa analitik admin dengan state kosong
+        analytics: isSupabaseConfigured
+          ? state.analytics
+          : normalizeAnalytics(incomingState.analytics),
       };
       notify();
+      if (isSupabaseConfigured) {
+        void refreshCmsFromSupabase();
+      }
     }
   };
 }
@@ -567,9 +611,14 @@ if (typeof window !== 'undefined') {
         if (Array.isArray(next.categories)) {
           state = {
             ...next,
-            analytics: normalizeAnalytics(next.analytics),
+            analytics: isSupabaseConfigured
+              ? state.analytics
+              : normalizeAnalytics(next.analytics),
           };
           notify();
+          if (isSupabaseConfigured) {
+            void refreshCmsFromSupabase();
+          }
         }
       } catch {
         // Ignore malformed storage payloads
@@ -582,7 +631,7 @@ function notify() {
   listeners.forEach((listener) => listener());
 }
 
-function commit(nextState: CmsState) {
+function commit(nextState: CmsState, options?: { broadcast?: boolean }) {
   state = nextState;
   if (typeof window !== 'undefined') {
     try {
@@ -591,7 +640,12 @@ function commit(nextState: CmsState) {
       // Ignore storage quota errors
     }
   }
-  channel?.postMessage(nextState);
+  if (options?.broadcast !== false) {
+    channel?.postMessage({
+      kind: 'full_state',
+      data: nextState,
+    } satisfies CmsBroadcastMessage);
+  }
   notify();
 }
 
@@ -754,16 +808,17 @@ function pushActivityToSupabase(activity: CmsActivity) {
   });
 }
 
-function recordAnalyticsEventRemote(payload: {
+async function recordAnalyticsEventRemote(payload: {
   eventKey: string;
   eventType: 'page_view' | 'cta_click' | 'category_click' | 'inquiry';
   channel?: CtaChannel;
   categoryId?: string;
   dateKey?: string;
-}) {
-  if (!isSupabaseConfigured || !supabase) return;
+}): Promise<boolean> {
+  if (!isSupabaseConfigured || !supabaseUrl || !supabaseAnonKey) return false;
   const deviceId = getOrCreateDeviceId();
-  void supabase.rpc('record_unique_analytics_event', {
+
+  const body = JSON.stringify({
     p_device_id: deviceId,
     p_event_key: payload.eventKey,
     p_event_type: payload.eventType,
@@ -771,14 +826,82 @@ function recordAnalyticsEventRemote(payload: {
     p_category_id: payload.categoryId ?? null,
     p_date_key: payload.dateKey ?? null,
   });
+
+  try {
+    // Gunakan fetch dengan keepalive: true agar tetap terkirim meski browser langsung
+    // berpindah ke aplikasi WhatsApp / Maps / tab baru
+    const res = await fetch(
+      `${supabaseUrl}/rest/v1/rpc/record_unique_analytics_event`,
+      {
+        method: 'POST',
+        keepalive: true,
+        headers: {
+          apikey: supabaseAnonKey,
+          Authorization: `Bearer ${supabaseAnonKey}`,
+          'Content-Type': 'application/json',
+        },
+        body,
+      }
+    );
+
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      console.warn(
+        `[Cordova Analytics] Gagal mencatat event ${payload.eventType} (${res.status}):`,
+        errText
+      );
+      return false;
+    }
+
+    // Beri tahu tab admin di browser yang sama agar segera menarik data terbaru
+    channel?.postMessage({ kind: 'supabase_sync' } satisfies CmsBroadcastMessage);
+    void refreshCmsFromSupabase();
+    return true;
+  } catch (err) {
+    console.warn(`[Cordova Analytics] Network error saat mencatat ${payload.eventType}:`, err);
+    return false;
+  }
+}
+
+async function fetchAllAnalyticsRows(): Promise<DbAnalyticsRow[] | null> {
+  if (!supabase) return null;
+  const PAGE_SIZE = 1000;
+  const allRows: DbAnalyticsRow[] = [];
+
+  for (let offset = 0; offset < 50000; offset += PAGE_SIZE) {
+    const { data, error } = await supabase
+      .from('cms_analytics_events')
+      .select('event_type, channel, category_id, date_key')
+      .order('id', { ascending: true })
+      .range(offset, offset + PAGE_SIZE - 1);
+
+    if (error) {
+      console.warn('[Cordova Analytics] Gagal memuat data analitik:', error.message);
+      return null;
+    }
+
+    const batch = (data as DbAnalyticsRow[] | null) ?? [];
+    allRows.push(...batch);
+    if (batch.length < PAGE_SIZE) {
+      break;
+    }
+  }
+
+  return allRows;
 }
 
 let supabaseRealtimeStarted = false;
+let activeRealtimeChannel: ReturnType<NonNullable<typeof supabase>['channel']> | null = null;
+let lastRealtimeAuthToken: string | null | undefined = undefined;
 let refreshInFlight: Promise<void> | null = null;
+let pendingRefresh = false;
 
 export async function refreshCmsFromSupabase(): Promise<void> {
   if (!isSupabaseConfigured || !supabase) return;
-  if (refreshInFlight) return refreshInFlight;
+  if (refreshInFlight) {
+    pendingRefresh = true;
+    return refreshInFlight;
+  }
 
   refreshInFlight = (async () => {
     try {
@@ -808,53 +931,62 @@ export async function refreshCmsFromSupabase(): Promise<void> {
       let nextActivities = state.activities;
       let nextAnalytics = state.analytics;
 
-      if (sessionRes.data.session?.user) {
-        const [actRes, analyticsRes] = await Promise.all([
+      const activeSession = sessionRes.data.session;
+      if (activeSession?.user) {
+        if (lastRealtimeAuthToken !== activeSession.access_token) {
+          syncSupabaseRealtimeAuth(activeSession.access_token);
+        }
+
+        const [actRes, analyticsRows] = await Promise.all([
           supabase
             .from('cms_activities')
             .select('*')
             .order('created_at', { ascending: false })
             .limit(50),
-          supabase
-            .from('cms_analytics_events')
-            .select('event_type, channel, category_id, date_key'),
+          fetchAllAnalyticsRows(),
         ]);
 
         if (!actRes.error && Array.isArray(actRes.data)) {
           nextActivities = (actRes.data as DbActivityRow[]).map(mapActivityFromDb);
         }
-        if (!analyticsRes.error && Array.isArray(analyticsRes.data)) {
-          nextAnalytics = aggregateAnalyticsRows(
-            analyticsRes.data as DbAnalyticsRow[]
-          );
+        if (analyticsRows !== null) {
+          nextAnalytics = aggregateAnalyticsRows(analyticsRows);
         }
       }
 
-      commit({
-        categories: nextCategories,
-        articles: nextArticles,
-        activities: nextActivities,
-        analytics: nextAnalytics,
-        lastUpdatedAt: new Date().toISOString(),
-      });
+      commit(
+        {
+          categories: nextCategories,
+          articles: nextArticles,
+          activities: nextActivities,
+          analytics: nextAnalytics,
+          lastUpdatedAt: new Date().toISOString(),
+        },
+        { broadcast: false }
+      );
     } catch {
       // Tetap gunakan state lokal terakhir bila offline
     } finally {
       refreshInFlight = null;
+      if (pendingRefresh) {
+        pendingRefresh = false;
+        void refreshCmsFromSupabase();
+      }
     }
   })();
 
   return refreshInFlight;
 }
 
-function initSupabaseRealtime() {
-  if (typeof window === 'undefined' || !isSupabaseConfigured || !supabase) return;
-  if (supabaseRealtimeStarted) return;
-  supabaseRealtimeStarted = true;
+function subscribeRealtimeChannel() {
+  if (!supabase) return;
 
-  void refreshCmsFromSupabase();
+  if (activeRealtimeChannel) {
+    void supabase.removeChannel(activeRealtimeChannel);
+    activeRealtimeChannel = null;
+  }
 
-  supabase
+  activeRealtimeChannel = supabase
     .channel('cordova-cms-live')
     .on(
       'postgres_changes',
@@ -887,6 +1019,39 @@ function initSupabaseRealtime() {
     .subscribe();
 }
 
+/**
+ * Memperbarui JWT Realtime dan mendaftarkan ulang channel agar Supabase RLS
+ * mengizinkan event realtime untuk cms_analytics_events & cms_activities saat admin login.
+ */
+export function syncSupabaseRealtimeAuth(accessToken: string | null) {
+  if (typeof window === 'undefined' || !isSupabaseConfigured || !supabase) return;
+  const normalizedToken = accessToken || null;
+  if (lastRealtimeAuthToken === normalizedToken && activeRealtimeChannel) {
+    return;
+  }
+  lastRealtimeAuthToken = normalizedToken;
+  void supabase.realtime.setAuth(normalizedToken || supabaseAnonKey);
+  subscribeRealtimeChannel();
+}
+
+function initSupabaseRealtime() {
+  if (typeof window === 'undefined' || !isSupabaseConfigured || !supabase) return;
+  if (supabaseRealtimeStarted) return;
+  supabaseRealtimeStarted = true;
+
+  void supabase.auth.getSession().then(({ data }) => {
+    syncSupabaseRealtimeAuth(data.session?.access_token ?? null);
+    void refreshCmsFromSupabase();
+  });
+
+  supabase.auth.onAuthStateChange((_event, session) => {
+    syncSupabaseRealtimeAuth(session?.access_token ?? null);
+    if (session?.user) {
+      void refreshCmsFromSupabase();
+    }
+  });
+}
+
 initSupabaseRealtime();
 
 function makeInitials(name: string): string {
@@ -897,94 +1062,134 @@ function makeInitials(name: string): string {
 }
 
 // ==========================================
-// REALTIME VISITOR ANALYTICS TRACKING (1 USER / 1 DEVICE DEDUP)
+// REALTIME VISITOR ANALYTICS TRACKING
+// - Page View: unik 1x per perangkat per hari (WITA)
+// - CTA / Kategori / Inquiry: setiap klik nyata (anti-double-click 2.5 dtk)
 // ==========================================
 
 export function trackPageView() {
+  const now = new Date();
+  const todayKey = getWitaDateKey(now);
   const ledger = readDeviceLedger();
-  if (ledger.pageView) return;
 
-  ledger.pageView = true;
-  saveDeviceLedger(ledger);
+  if (ledger.lastPageViewDate === todayKey || pageViewInFlightDate === todayKey) {
+    return;
+  }
+
+  const nowIso = now.toISOString();
+  pageViewInFlightDate = todayKey;
+
+  if (!isSupabaseConfigured) {
+    ledger.lastPageViewDate = todayKey;
+    saveDeviceLedger(ledger);
+    commit({
+      ...state,
+      analytics: {
+        ...state.analytics,
+        pageViews: state.analytics.pageViews + 1,
+        dailyVisits: {
+          ...state.analytics.dailyVisits,
+          [todayKey]: (state.analytics.dailyVisits[todayKey] || 0) + 1,
+        },
+      },
+      lastUpdatedAt: nowIso,
+    });
+    return;
+  }
+
+  commit(
+    {
+      ...state,
+      analytics: {
+        ...state.analytics,
+        pageViews: state.analytics.pageViews + 1,
+        dailyVisits: {
+          ...state.analytics.dailyVisits,
+          [todayKey]: (state.analytics.dailyVisits[todayKey] || 0) + 1,
+        },
+      },
+      lastUpdatedAt: nowIso,
+    },
+    { broadcast: false }
+  );
+
+  void recordAnalyticsEventRemote({
+    eventKey: `page_view:${todayKey}`,
+    eventType: 'page_view',
+    dateKey: todayKey,
+  }).then((ok) => {
+    if (ok) {
+      const latestLedger = readDeviceLedger();
+      latestLedger.lastPageViewDate = todayKey;
+      saveDeviceLedger(latestLedger);
+    } else {
+      pageViewInFlightDate = null;
+    }
+  });
+}
+
+export function trackCtaClick(channelType: CtaChannel) {
+  if (isWithinCooldown(`cta:${channelType}`)) return;
 
   const now = new Date();
   const nowIso = now.toISOString();
   const todayKey = getWitaDateKey(now);
 
-  commit({
-    ...state,
-    analytics: {
-      ...state.analytics,
-      pageViews: state.analytics.pageViews + 1,
-      dailyVisits: {
-        ...state.analytics.dailyVisits,
-        [todayKey]: (state.analytics.dailyVisits[todayKey] || 0) + 1,
+  commit(
+    {
+      ...state,
+      analytics: {
+        ...state.analytics,
+        ctaClicks: {
+          ...state.analytics.ctaClicks,
+          [channelType]: state.analytics.ctaClicks[channelType] + 1,
+        },
       },
+      lastUpdatedAt: nowIso,
     },
-    lastUpdatedAt: nowIso,
-  });
+    { broadcast: !isSupabaseConfigured }
+  );
 
-  recordAnalyticsEventRemote({
-    eventKey: 'page_view',
-    eventType: 'page_view',
-    dateKey: todayKey,
-  });
-}
-
-export function trackCtaClick(channelType: CtaChannel) {
-  const ledger = readDeviceLedger();
-  if (ledger.ctaChannels[channelType]) return;
-
-  ledger.ctaChannels[channelType] = true;
-  saveDeviceLedger(ledger);
-
-  const nowIso = new Date().toISOString();
-
-  commit({
-    ...state,
-    analytics: {
-      ...state.analytics,
-      ctaClicks: {
-        ...state.analytics.ctaClicks,
-        [channelType]: state.analytics.ctaClicks[channelType] + 1,
-      },
-    },
-    lastUpdatedAt: nowIso,
-  });
-
-  recordAnalyticsEventRemote({
-    eventKey: `cta:${channelType}`,
-    eventType: 'cta_click',
-    channel: channelType,
-  });
+  if (isSupabaseConfigured) {
+    void recordAnalyticsEventRemote({
+      eventKey: generateInteractionKey(`cta:${channelType}`),
+      eventType: 'cta_click',
+      channel: channelType,
+      dateKey: todayKey,
+    });
+  }
 }
 
 export function trackCategoryClick(categoryId: string) {
-  const ledger = readDeviceLedger();
-  if (ledger.categories[categoryId]) return;
+  if (isWithinCooldown(`category:${categoryId}`)) return;
 
-  ledger.categories[categoryId] = true;
-  saveDeviceLedger(ledger);
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const todayKey = getWitaDateKey(now);
 
-  const nowIso = new Date().toISOString();
-
-  commit({
-    ...state,
-    analytics: {
-      ...state.analytics,
-      categoryClicks: {
-        ...state.analytics.categoryClicks,
-        [categoryId]: (state.analytics.categoryClicks[categoryId] || 0) + 1,
+  commit(
+    {
+      ...state,
+      analytics: {
+        ...state.analytics,
+        categoryClicks: {
+          ...state.analytics.categoryClicks,
+          [categoryId]: (state.analytics.categoryClicks[categoryId] || 0) + 1,
+        },
       },
+      lastUpdatedAt: nowIso,
     },
-    lastUpdatedAt: nowIso,
-  });
+    { broadcast: !isSupabaseConfigured }
+  );
 
-  recordAnalyticsEventRemote({
-    eventKey: `category:${categoryId}`,
-    eventType: 'category_click',
-    categoryId,
-  });
+  if (isSupabaseConfigured) {
+    void recordAnalyticsEventRemote({
+      eventKey: generateInteractionKey(`category:${categoryId}`),
+      eventType: 'category_click',
+      categoryId,
+      dateKey: todayKey,
+    });
+  }
 }
 
 // ==========================================
@@ -1438,50 +1643,91 @@ export function deleteArticle(id: number) {
 }
 
 export function logContactInquiry() {
-  const ledger = readDeviceLedger();
-  const countInquiry = !ledger.inquiry;
-  const countWhatsapp = !ledger.ctaChannels.whatsapp;
+  if (isWithinCooldown('inquiry')) return;
 
-  if (!countInquiry && !countWhatsapp) return;
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const todayKey = getWitaDateKey(now);
 
-  ledger.inquiry = true;
-  ledger.ctaChannels.whatsapp = true;
-  saveDeviceLedger(ledger);
-
-  const nowIso = new Date().toISOString();
-
-  commit({
-    ...state,
-    analytics: {
-      ...state.analytics,
-      inquiries: state.analytics.inquiries + (countInquiry ? 1 : 0),
-      ctaClicks: {
-        ...state.analytics.ctaClicks,
-        whatsapp: state.analytics.ctaClicks.whatsapp + (countWhatsapp ? 1 : 0),
+  commit(
+    {
+      ...state,
+      analytics: {
+        ...state.analytics,
+        inquiries: state.analytics.inquiries + 1,
+        ctaClicks: {
+          ...state.analytics.ctaClicks,
+          whatsapp: state.analytics.ctaClicks.whatsapp + 1,
+        },
       },
+      lastUpdatedAt: nowIso,
     },
-    lastUpdatedAt: nowIso,
-  });
+    { broadcast: !isSupabaseConfigured }
+  );
 
-  if (countInquiry) {
-    recordAnalyticsEventRemote({
-      eventKey: 'inquiry',
+  if (isSupabaseConfigured) {
+    void recordAnalyticsEventRemote({
+      eventKey: generateInteractionKey('inquiry'),
       eventType: 'inquiry',
+      dateKey: todayKey,
     });
-  }
-  if (countWhatsapp) {
-    recordAnalyticsEventRemote({
-      eventKey: 'cta:whatsapp',
+    void recordAnalyticsEventRemote({
+      eventKey: generateInteractionKey('cta:whatsapp'),
       eventType: 'cta_click',
       channel: 'whatsapp',
+      dateKey: todayKey,
     });
   }
 }
 
-export function resetCmsData() {
+export async function resetAnalyticsData(): Promise<boolean> {
+  pageViewInFlightDate = null;
+  recentInteractionTimestamps.clear();
+
   if (typeof window !== 'undefined') {
     try {
       window.localStorage.removeItem(DEVICE_LEDGER_KEY);
+      window.localStorage.removeItem(LEGACY_DEVICE_LEDGER_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  if (isSupabaseConfigured && supabase) {
+    const { error } = await supabase
+      .from('cms_analytics_events')
+      .delete()
+      .gte('id', 0);
+
+    if (error) {
+      console.warn('[Cordova Analytics] Gagal mereset analitik:', error.message);
+      return false;
+    }
+  }
+
+  commit(
+    {
+      ...state,
+      analytics: createEmptyAnalytics(),
+      lastUpdatedAt: new Date().toISOString(),
+    },
+    { broadcast: !isSupabaseConfigured }
+  );
+
+  if (isSupabaseConfigured) {
+    channel?.postMessage({ kind: 'supabase_sync' } satisfies CmsBroadcastMessage);
+  }
+
+  return true;
+}
+
+export function resetCmsData() {
+  pageViewInFlightDate = null;
+  recentInteractionTimestamps.clear();
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.removeItem(DEVICE_LEDGER_KEY);
+      window.localStorage.removeItem(LEGACY_DEVICE_LEDGER_KEY);
     } catch {
       // Ignore storage errors
     }

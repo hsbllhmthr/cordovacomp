@@ -6,6 +6,7 @@ export interface AdminSession {
   authenticated: boolean;
   email: string | null;
   mode: 'supabase' | 'local';
+  accessToken?: string | null;
 }
 
 function readLocalSession(): AdminSession {
@@ -40,6 +41,7 @@ export async function getAdminSession(): Promise<AdminSession> {
       authenticated: true,
       email: data.session.user.email || null,
       mode: 'supabase',
+      accessToken: data.session.access_token || null,
     };
   }
 
@@ -57,6 +59,7 @@ export function subscribeAdminAuth(
         authenticated: Boolean(session?.user),
         email: session?.user?.email || null,
         mode: 'supabase',
+        accessToken: session?.access_token || null,
       });
     });
 
@@ -118,6 +121,7 @@ export async function signInAdmin(
         authenticated: true,
         email: data.user?.email || cleanEmail,
         mode: 'supabase',
+        accessToken: data.session?.access_token || null,
       },
     };
   }

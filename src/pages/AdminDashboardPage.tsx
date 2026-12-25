@@ -33,6 +33,7 @@ import {
   Heading2,
   Quote,
   Upload,
+  RefreshCw,
   type LucideIcon,
 } from 'lucide-react';
 import { analyzeArticleSeo, slugifyTitle } from '@/lib/articleSeo';
@@ -48,6 +49,8 @@ import {
   deleteArticle,
   toggleFeaturedArticle,
   resetCmsData,
+  resetAnalyticsData,
+  refreshCmsFromSupabase,
   formatRelativeTime,
   getWitaDateKey,
   type CmsCategory,
@@ -110,6 +113,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   const [articlePage, setArticlePage] = useState<number>(1);
   const [uploadingTarget, setUploadingTarget] = useState<'article' | 'category' | null>(null);
   const [dragTarget, setDragTarget] = useState<'article' | 'category' | null>(null);
+  const [isSyncing, setIsSyncing] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   // Ticker ringan untuk memperbarui waktu relatif aktivitas
@@ -119,6 +123,29 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
       setNowMs(Date.now());
     }, 15000);
     return () => window.clearInterval(timer);
+  }, []);
+
+  // Auto-sync analitik & CMS dari Supabase saat dashboard dibuka, tab fokus, dan tiap 15 detik
+  useEffect(() => {
+    if (!isSupabaseConfigured) return;
+
+    void refreshCmsFromSupabase();
+
+    const syncIfVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshCmsFromSupabase();
+      }
+    };
+
+    const pollTimer = window.setInterval(syncIfVisible, 15000);
+    window.addEventListener('focus', syncIfVisible);
+    document.addEventListener('visibilitychange', syncIfVisible);
+
+    return () => {
+      window.clearInterval(pollTimer);
+      window.removeEventListener('focus', syncIfVisible);
+      document.removeEventListener('visibilitychange', syncIfVisible);
+    };
   }, []);
 
   // ==========================================
@@ -430,6 +457,30 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
       resetCmsData();
       showToast('Data dikembalikan ke kondisi awal.');
     }
+  };
+
+  const handleManualSync = async () => {
+    if (!isSupabaseConfigured || isSyncing) return;
+    setIsSyncing(true);
+    await refreshCmsFromSupabase();
+    setIsSyncing(false);
+    showToast('Data trafik & konten berhasil disinkronkan.');
+  };
+
+  const handleResetAnalytics = async () => {
+    if (
+      !confirm(
+        'Reset seluruh statistik kunjungan, klik CTA, dan klik kategori menjadi 0?'
+      )
+    ) {
+      return;
+    }
+    const ok = await resetAnalyticsData();
+    showToast(
+      ok
+        ? 'Data analitik berhasil direset ke 0.'
+        : 'Gagal mereset analitik di server. Pastikan Anda login sebagai admin.'
+    );
   };
 
   // ==========================================
@@ -878,7 +929,17 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               <Eye size={14} className="text-neutral-400" />
               <span>Lihat Website</span>
             </button>
-            {!isSupabaseConfigured && (
+            {isSupabaseConfigured ? (
+              <button
+                onClick={() => {
+                  void handleResetAnalytics();
+                }}
+                className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-medium text-neutral-400 hover:bg-neutral-100/70 hover:text-neutral-700 transition-colors cursor-pointer"
+              >
+                <RotateCcw size={13} />
+                <span>Reset Analitik</span>
+              </button>
+            ) : (
               <button
                 onClick={handleResetData}
                 className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-medium text-neutral-400 hover:bg-neutral-100/70 hover:text-neutral-700 transition-colors cursor-pointer"
@@ -1017,13 +1078,33 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                             Konversi Kanal Belanja
                           </h3>
                           <p className="text-[11px] text-neutral-400 mt-0.5">
-                            Pengunjung unik (1 perangkat = 1 hitungan per kanal)
+                            Total interaksi klik pengunjung per kanal secara realtime
                           </p>
                         </div>
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-neutral-200/80 text-[11px] font-medium text-neutral-600">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void handleManualSync();
+                          }}
+                          disabled={!isSupabaseConfigured || isSyncing}
+                          title={
+                            isSupabaseConfigured
+                              ? 'Klik untuk menyinkronkan data trafik terbaru dari server'
+                              : 'Mode penyimpanan lokal aktif'
+                          }
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-neutral-200/80 hover:bg-neutral-50 text-[11px] font-medium text-neutral-600 transition-colors cursor-pointer disabled:cursor-default"
+                        >
                           <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                          <span>Realtime</span>
-                        </span>
+                          <span>{isSupabaseConfigured ? 'Realtime' : 'Lokal'}</span>
+                          {isSupabaseConfigured && (
+                            <RefreshCw
+                              size={11}
+                              className={`text-neutral-400 ${
+                                isSyncing ? 'animate-spin text-[#1F66B5]' : ''
+                              }`}
+                            />
+                          )}
+                        </button>
                       </div>
 
                       <div className="flex items-baseline gap-2 mb-5">
@@ -1127,8 +1208,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                         </h3>
                         <p className="text-[11px] text-neutral-400 mt-0.5">
                           {chartMode === 'categories'
-                            ? 'Jumlah perangkat unik yang mengklik tiap kategori'
-                            : 'Pengunjung unik halaman utama per hari (WITA)'}
+                            ? 'Total klik pengunjung pada tiap kategori produk'
+                            : 'Pengunjung unik per perangkat setiap hari (WITA)'}
                         </p>
                       </div>
                       <button

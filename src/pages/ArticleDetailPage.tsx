@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { Seo } from '@/components/seo/Seo';
 import { Footer } from '@/components/layout/Footer';
-import { useCmsStore, trackCtaClick } from '@/lib/cmsStore';
+import { useCmsStore, trackCtaClick, trackPageView } from '@/lib/cmsStore';
 import { buildArticleSchemas, slugifyTitle } from '@/lib/articleSeo';
 import { companyData } from '@/data/company';
 import { getWhatsAppUrl } from '@/lib/whatsapp';
@@ -57,6 +57,7 @@ export const ArticleDetailPage: React.FC<ArticleDetailPageProps> = ({
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
+    trackPageView();
   }, [articleKey]);
 
   const origin =

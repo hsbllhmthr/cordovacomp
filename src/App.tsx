@@ -7,7 +7,10 @@ import {
   signOutAdmin,
   type AdminSession,
 } from '@/lib/auth';
-import { refreshCmsFromSupabase } from '@/lib/cmsStore';
+import {
+  refreshCmsFromSupabase,
+  syncSupabaseRealtimeAuth,
+} from '@/lib/cmsStore';
 
 const AdminLoginPage = lazy(() =>
   import('@/pages/AdminLoginPage').then((m) => ({ default: m.AdminLoginPage }))
@@ -82,6 +85,7 @@ export const App: React.FC = () => {
       if (!active) return;
       setAdminSession(session);
       setAuthChecked(true);
+      syncSupabaseRealtimeAuth(session.accessToken ?? null);
       if (session.authenticated) {
         void refreshCmsFromSupabase();
       }
@@ -90,6 +94,7 @@ export const App: React.FC = () => {
     const unsubscribeAuth = subscribeAdminAuth((nextSession) => {
       setAdminSession(nextSession);
       setAuthChecked(true);
+      syncSupabaseRealtimeAuth(nextSession.accessToken ?? null);
       if (nextSession.authenticated) {
         void refreshCmsFromSupabase();
       }
@@ -146,7 +151,13 @@ export const App: React.FC = () => {
 
   const handleLogout = async () => {
     await signOutAdmin();
-    setAdminSession((prev) => ({ ...prev, authenticated: false, email: null }));
+    syncSupabaseRealtimeAuth(null);
+    setAdminSession((prev) => ({
+      ...prev,
+      authenticated: false,
+      email: null,
+      accessToken: null,
+    }));
     navigateToLogin();
   };
 
@@ -154,6 +165,7 @@ export const App: React.FC = () => {
     const session = await getAdminSession();
     setAdminSession(session);
     setAuthChecked(true);
+    syncSupabaseRealtimeAuth(session.accessToken ?? null);
     window.history.pushState(null, '', '/#dashboard');
     window.location.hash = 'dashboard';
     setRoute({ view: 'dashboard' });
