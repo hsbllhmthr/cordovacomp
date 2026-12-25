@@ -19,7 +19,7 @@ export const collaborations: CollaborationItem[] = [
     id: 'institution',
     title: 'Pengadaan Masjid & Yayasan',
     target: 'Pengurus Masjid, Sekolah, Lembaga',
-    description: 'Penyediaan mushaf Al-Qur\'an wakaf, karpet & sound, perlengkapan sholat, serta bingkisan hari besar keagamaan.',
+    description: 'Penyediaan mushaf Al-Qur\'an wakaf, perlengkapan sholat, serta bingkisan hari besar keagamaan.',
     icon: 'Building',
   },
   {

@@ -80,7 +80,7 @@ const tabData: Record<TabType, TabContent> = {
         id: 'k3',
         title: 'Pengadaan Masjid & Yayasan',
         description:
-          'Penyediaan mushaf Al-Qur\'an, wakaf, karpet & sound, perlengkapan sholat, serta bingkisan hari besar keagamaan.',
+          'Penyediaan mushaf Al-Qur\'an wakaf, perlengkapan sholat, serta bingkisan hari besar keagamaan.',
       },
       {
         id: 'k4',
