@@ -255,17 +255,21 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     setIsCategoryModalOpen(true);
   };
 
-  const handleSaveCategory = (e: React.FormEvent) => {
+  const handleSaveCategory = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!categoryForm.title.trim()) return;
 
     if (editingCategoryId) {
-      updateCategory(editingCategoryId, {
+      const ok = await updateCategory(editingCategoryId, {
         title: categoryForm.title,
         description: categoryForm.description,
         image: categoryForm.image || '/images/alquran.webp',
       });
-      showToast(`Kategori "${categoryForm.title.trim()}" diperbarui secara realtime.`);
+      showToast(
+        ok
+          ? `Kategori "${categoryForm.title.trim()}" diperbarui secara realtime.`
+          : 'Gagal memperbarui kategori di server.'
+      );
     } else {
       const created = addCategory({
         title: categoryForm.title,
@@ -279,23 +283,30 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     setEditingCategoryId(null);
   };
 
-  const handleDeleteCategory = (cat: CmsCategory) => {
+  const handleDeleteCategory = async (cat: CmsCategory) => {
     if (
       confirm(
         `Yakin ingin menghapus kategori "${cat.title}"? Perubahan langsung tampil di website.`
       )
     ) {
-      deleteCategory(cat.id);
-      showToast(`Kategori "${cat.title}" dihapus.`);
+      const ok = await deleteCategory(cat.id);
+      showToast(
+        ok
+          ? `Kategori "${cat.title}" dihapus.`
+          : 'Gagal menghapus kategori di server.'
+      );
     }
   };
 
-  const handleToggleCategoryActive = (cat: CmsCategory) => {
-    updateCategory(cat.id, { active: !cat.active });
+  const handleToggleCategoryActive = async (cat: CmsCategory) => {
+    const nextActive = !cat.active;
+    const ok = await updateCategory(cat.id, { active: nextActive });
     showToast(
-      !cat.active
-        ? `Kategori "${cat.title}" ditampilkan di website.`
-        : `Kategori "${cat.title}" disembunyikan dari website.`
+      ok
+        ? nextActive
+          ? `Kategori "${cat.title}" ditampilkan di website.`
+          : `Kategori "${cat.title}" disembunyikan dari website.`
+        : 'Gagal mengubah visibilitas kategori di server.'
     );
   };
 
@@ -436,10 +447,14 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     saveArticleWithStatus();
   };
 
-  const handleDeleteArticle = (art: CmsArticle) => {
+  const handleDeleteArticle = async (art: CmsArticle) => {
     if (confirm(`Yakin ingin menghapus artikel "${art.title.slice(0, 40)}..."?`)) {
-      deleteArticle(art.id);
-      showToast('Artikel dihapus dari News Room.');
+      const ok = await deleteArticle(art.id);
+      showToast(
+        ok
+          ? 'Artikel dihapus dari News Room.'
+          : 'Gagal menghapus artikel di server.'
+      );
     }
   };
 

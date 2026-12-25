@@ -792,9 +792,9 @@ function aggregateAnalyticsRows(rows: DbAnalyticsRow[]): CmsAnalytics {
   return result;
 }
 
-function pushActivityToSupabase(activity: CmsActivity) {
+async function pushActivityToSupabase(activity: CmsActivity): Promise<void> {
   if (!isSupabaseConfigured || !supabase) return;
-  void supabase.from('cms_activities').insert({
+  const { error } = await supabase.from('cms_activities').insert({
     actor: activity.actor,
     initials: activity.initials,
     avatar_bg: activity.avatarBg,
@@ -806,6 +806,9 @@ function pushActivityToSupabase(activity: CmsActivity) {
     type: activity.type,
     created_at: activity.createdAt,
   });
+  if (error) {
+    console.warn('[Cordova CMS] Gagal menyimpan aktivitas:', error.message);
+  }
 }
 
 async function recordAnalyticsEventRemote(payload: {
@@ -1236,36 +1239,48 @@ export function addCategory(input: {
     type: 'category',
   };
 
-  commit({
-    ...state,
-    categories: [created, ...state.categories],
-    activities: [activity, ...state.activities].slice(0, 50),
-    lastUpdatedAt: nowIso,
-  });
+  commit(
+    {
+      ...state,
+      categories: [created, ...state.categories],
+      activities: [activity, ...state.activities].slice(0, 50),
+      lastUpdatedAt: nowIso,
+    },
+    { broadcast: !isSupabaseConfigured }
+  );
 
   if (isSupabaseConfigured && supabase) {
-    void supabase.from('cms_categories').insert({
-      id: created.id,
-      title: created.title,
-      description: created.description,
-      image: created.image,
-      active: created.active,
-      sort_order: 0,
-      updated_at: created.updatedAt,
-    });
-    pushActivityToSupabase(activity);
+    const client = supabase;
+    void (async () => {
+      const { error } = await client.from('cms_categories').insert({
+        id: created.id,
+        title: created.title,
+        description: created.description,
+        image: created.image,
+        active: created.active,
+        sort_order: 0,
+        updated_at: created.updatedAt,
+      });
+      if (error) {
+        console.warn('[Cordova CMS] Gagal menambah kategori:', error.message);
+        await refreshCmsFromSupabase();
+        return;
+      }
+      await pushActivityToSupabase(activity);
+      channel?.postMessage({ kind: 'supabase_sync' } satisfies CmsBroadcastMessage);
+    })();
   }
 
   return created;
 }
 
-export function updateCategory(
+export async function updateCategory(
   id: string,
   patch: Partial<Omit<CmsCategory, 'id' | 'updatedAt'>>
-) {
+): Promise<boolean> {
   const nowIso = new Date().toISOString();
   const existing = state.categories.find((c) => c.id === id);
-  if (!existing) return;
+  if (!existing) return false;
 
   const updatedTitle = (patch.title ?? existing.title).trim() || existing.title;
   const nextCategories = state.categories.map((c) =>
@@ -1279,48 +1294,75 @@ export function updateCategory(
       : c
   );
 
+  const isVisibilityOnly =
+    patch.active !== undefined &&
+    patch.title === undefined &&
+    patch.description === undefined &&
+    patch.image === undefined;
+
   const activity: CmsActivity = {
     id: Date.now(),
     actor: 'Admin Cordova',
     initials: 'AC',
     avatarBg: 'bg-amber-100 text-amber-700',
-    action: 'memperbarui kategori',
+    action: isVisibilityOnly
+      ? patch.active
+        ? 'menampilkan kategori'
+        : 'menyembunyikan kategori'
+      : 'memperbarui kategori',
     target: updatedTitle,
     createdAt: nowIso,
     source: 'Katalog Produk',
-    badgeLabel: 'Diperbarui',
-    badgeTone: 'amber',
+    badgeLabel: isVisibilityOnly
+      ? patch.active
+        ? 'Ditampilkan'
+        : 'Tersembunyi'
+      : 'Diperbarui',
+    badgeTone: isVisibilityOnly ? (patch.active ? 'green' : 'neutral') : 'amber',
     type: 'category',
   };
 
-  commit({
-    ...state,
-    categories: nextCategories,
-    activities: [activity, ...state.activities].slice(0, 50),
-    lastUpdatedAt: nowIso,
-  });
+  commit(
+    {
+      ...state,
+      categories: nextCategories,
+      activities: [activity, ...state.activities].slice(0, 50),
+      lastUpdatedAt: nowIso,
+    },
+    { broadcast: !isSupabaseConfigured }
+  );
 
   if (isSupabaseConfigured && supabase) {
     const updatedRow = nextCategories.find((c) => c.id === id);
-    if (updatedRow) {
-      void supabase
-        .from('cms_categories')
-        .update({
-          title: updatedRow.title,
-          description: updatedRow.description,
-          image: updatedRow.image,
-          active: updatedRow.active,
-          updated_at: updatedRow.updatedAt,
-        })
-        .eq('id', id);
-      pushActivityToSupabase(activity);
+    if (!updatedRow) return false;
+
+    const { error } = await supabase
+      .from('cms_categories')
+      .update({
+        title: updatedRow.title,
+        description: updatedRow.description,
+        image: updatedRow.image,
+        active: updatedRow.active,
+        updated_at: updatedRow.updatedAt,
+      })
+      .eq('id', id);
+
+    if (error) {
+      console.warn('[Cordova CMS] Gagal memperbarui kategori:', error.message);
+      await refreshCmsFromSupabase();
+      return false;
     }
+
+    await pushActivityToSupabase(activity);
+    channel?.postMessage({ kind: 'supabase_sync' } satisfies CmsBroadcastMessage);
   }
+
+  return true;
 }
 
-export function deleteCategory(id: string) {
+export async function deleteCategory(id: string): Promise<boolean> {
   const existing = state.categories.find((c) => c.id === id);
-  if (!existing) return;
+  if (!existing) return false;
 
   const nowIso = new Date().toISOString();
   const activity: CmsActivity = {
@@ -1337,17 +1379,28 @@ export function deleteCategory(id: string) {
     type: 'category',
   };
 
-  commit({
-    ...state,
-    categories: state.categories.filter((c) => c.id !== id),
-    activities: [activity, ...state.activities].slice(0, 50),
-    lastUpdatedAt: nowIso,
-  });
+  commit(
+    {
+      ...state,
+      categories: state.categories.filter((c) => c.id !== id),
+      activities: [activity, ...state.activities].slice(0, 50),
+      lastUpdatedAt: nowIso,
+    },
+    { broadcast: !isSupabaseConfigured }
+  );
 
   if (isSupabaseConfigured && supabase) {
-    void supabase.from('cms_categories').delete().eq('id', id);
-    pushActivityToSupabase(activity);
+    const { error } = await supabase.from('cms_categories').delete().eq('id', id);
+    if (error) {
+      console.warn('[Cordova CMS] Gagal menghapus kategori:', error.message);
+      await refreshCmsFromSupabase();
+      return false;
+    }
+    await pushActivityToSupabase(activity);
+    channel?.postMessage({ kind: 'supabase_sync' } satisfies CmsBroadcastMessage);
   }
+
+  return true;
 }
 
 export function addArticle(input: {
@@ -1427,22 +1480,26 @@ export function addArticle(input: {
     type: 'article',
   };
 
-  commit({
-    ...state,
-    articles: [created, ...baseArticles],
-    activities: [activity, ...state.activities].slice(0, 50),
-    lastUpdatedAt: nowIso,
-  });
+  commit(
+    {
+      ...state,
+      articles: [created, ...baseArticles],
+      activities: [activity, ...state.activities].slice(0, 50),
+      lastUpdatedAt: nowIso,
+    },
+    { broadcast: !isSupabaseConfigured }
+  );
 
   if (isSupabaseConfigured && supabase) {
+    const client = supabase;
     void (async () => {
       if (created.featured) {
-        await supabase
+        await client
           .from('cms_articles')
           .update({ featured: false })
           .eq('featured', true);
       }
-      await supabase.from('cms_articles').insert({
+      const { error } = await client.from('cms_articles').insert({
         id: created.id,
         slug: created.slug,
         title: created.title,
@@ -1462,7 +1519,13 @@ export function addArticle(input: {
         keywords: created.keywords,
         updated_at: created.updatedAt,
       });
-      pushActivityToSupabase(activity);
+      if (error) {
+        console.warn('[Cordova CMS] Gagal menambah artikel:', error.message);
+        await refreshCmsFromSupabase();
+        return;
+      }
+      await pushActivityToSupabase(activity);
+      channel?.postMessage({ kind: 'supabase_sync' } satisfies CmsBroadcastMessage);
     })();
   }
 
@@ -1514,25 +1577,29 @@ export function updateArticle(
     type: 'article',
   };
 
-  commit({
-    ...state,
-    articles: nextArticles,
-    activities: [activity, ...state.activities].slice(0, 50),
-    lastUpdatedAt: nowIso,
-  });
+  commit(
+    {
+      ...state,
+      articles: nextArticles,
+      activities: [activity, ...state.activities].slice(0, 50),
+      lastUpdatedAt: nowIso,
+    },
+    { broadcast: !isSupabaseConfigured }
+  );
 
   if (isSupabaseConfigured && supabase) {
+    const client = supabase;
     const updatedRow = nextArticles.find((a) => a.id === id);
     if (updatedRow) {
       void (async () => {
         if (setAsFeatured) {
-          await supabase
+          await client
             .from('cms_articles')
             .update({ featured: false })
             .neq('id', id)
             .eq('featured', true);
         }
-        await supabase
+        const { error } = await client
           .from('cms_articles')
           .update({
             slug: updatedRow.slug,
@@ -1552,7 +1619,13 @@ export function updateArticle(
             updated_at: updatedRow.updatedAt,
           })
           .eq('id', id);
-        pushActivityToSupabase(activity);
+        if (error) {
+          console.warn('[Cordova CMS] Gagal memperbarui artikel:', error.message);
+          await refreshCmsFromSupabase();
+          return;
+        }
+        await pushActivityToSupabase(activity);
+        channel?.postMessage({ kind: 'supabase_sync' } satisfies CmsBroadcastMessage);
       })();
     }
   }
@@ -1587,32 +1660,42 @@ export function toggleFeaturedArticle(id: number) {
     type: 'article',
   };
 
-  commit({
-    ...state,
-    articles: nextArticles,
-    activities: [activity, ...state.activities].slice(0, 50),
-    lastUpdatedAt: nowIso,
-  });
+  commit(
+    {
+      ...state,
+      articles: nextArticles,
+      activities: [activity, ...state.activities].slice(0, 50),
+      lastUpdatedAt: nowIso,
+    },
+    { broadcast: !isSupabaseConfigured }
+  );
 
   if (isSupabaseConfigured && supabase) {
+    const client = supabase;
     void (async () => {
-      await supabase
+      await client
         .from('cms_articles')
         .update({ featured: false })
         .neq('id', id)
         .eq('featured', true);
-      await supabase
+      const { error } = await client
         .from('cms_articles')
         .update({ featured: nextFeatured, updated_at: nowIso })
         .eq('id', id);
-      pushActivityToSupabase(activity);
+      if (error) {
+        console.warn('[Cordova CMS] Gagal mengubah status artikel utama:', error.message);
+        await refreshCmsFromSupabase();
+        return;
+      }
+      await pushActivityToSupabase(activity);
+      channel?.postMessage({ kind: 'supabase_sync' } satisfies CmsBroadcastMessage);
     })();
   }
 }
 
-export function deleteArticle(id: number) {
+export async function deleteArticle(id: number): Promise<boolean> {
   const existing = state.articles.find((a) => a.id === id);
-  if (!existing) return;
+  if (!existing) return false;
 
   const nowIso = new Date().toISOString();
   const activity: CmsActivity = {
@@ -1629,17 +1712,28 @@ export function deleteArticle(id: number) {
     type: 'article',
   };
 
-  commit({
-    ...state,
-    articles: state.articles.filter((a) => a.id !== id),
-    activities: [activity, ...state.activities].slice(0, 50),
-    lastUpdatedAt: nowIso,
-  });
+  commit(
+    {
+      ...state,
+      articles: state.articles.filter((a) => a.id !== id),
+      activities: [activity, ...state.activities].slice(0, 50),
+      lastUpdatedAt: nowIso,
+    },
+    { broadcast: !isSupabaseConfigured }
+  );
 
   if (isSupabaseConfigured && supabase) {
-    void supabase.from('cms_articles').delete().eq('id', id);
-    pushActivityToSupabase(activity);
+    const { error } = await supabase.from('cms_articles').delete().eq('id', id);
+    if (error) {
+      console.warn('[Cordova CMS] Gagal menghapus artikel:', error.message);
+      await refreshCmsFromSupabase();
+      return false;
+    }
+    await pushActivityToSupabase(activity);
+    channel?.postMessage({ kind: 'supabase_sync' } satisfies CmsBroadcastMessage);
   }
+
+  return true;
 }
 
 export function logContactInquiry() {

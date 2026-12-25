@@ -13,12 +13,13 @@ import { WhyCordova } from '@/sections/WhyCordova';
 import { NewsRoom } from '@/sections/NewsRoom';
 import { Contact } from '@/sections/Contact';
 import { Footer } from '@/components/layout/Footer';
-import { trackPageView } from '@/lib/cmsStore';
+import { trackPageView, refreshCmsFromSupabase } from '@/lib/cmsStore';
 
 export const HomePage: React.FC = () => {
   const hasTrackedView = useRef(false);
 
   useEffect(() => {
+    void refreshCmsFromSupabase();
     if (!hasTrackedView.current) {
       hasTrackedView.current = true;
       trackPageView();
